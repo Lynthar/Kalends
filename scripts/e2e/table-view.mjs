@@ -3,7 +3,7 @@ export default async function (t) {
   const { APP, sleep, put, patch, mk, fields, check, skip, send, evl, shot, menuClick, dragW, thWidthSum, tableW, waitFor } = t;
   /* 4. Notion 式视觉基础 + 状态收进列 */
   check('订阅表彩色标签', await evl(`document.querySelectorAll('#subs-body .tag').length`) > 0);
-  check('标签 4px 圆角', await evl(`getComputedStyle(document.querySelector('#subs-body .tag')).borderRadius`) === '4px');
+  check('标签只是字，没有底色块', await evl(`getComputedStyle(document.querySelector('#subs-body .tag')).backgroundColor`) === 'rgba(0, 0, 0, 0)');
   // 不带空格的超长选项值：标签封顶 16rem、出省略号，不能把整列撑到上千像素
   const longCat = 'X'.repeat(160);
   const nfRow = (await (await fetch(APP + 'api/collections/subs/items')).json()).find(r => r.name === 'Netflix');
@@ -16,13 +16,36 @@ export default async function (t) {
   await patch(`/api/items/${nfRow.id}`, { extra: nfRow.extra });
   await evl('loadAll()');
   check('表头属性图标', await evl(`document.querySelectorAll('#view-subs th .ticon').length`) >= 6);
-  check('纵向格线存在', await evl(`getComputedStyle(document.querySelector('#subs-body tr td')).borderRightWidth`) === '1px');
-  check('表头常规字重', await evl(`getComputedStyle(document.querySelector('#view-subs th')).fontWeight`) === '500');
+  // 纵线只留吸附首列那一条：横滚时把名称和滑过来的列分开
+  check('只有吸附首列带纵线', await evl(`(() => {
+    const tds = [...document.querySelectorAll('#subs-body tr:first-child td')].filter(td => td.style.display !== 'none');
+    return getComputedStyle(tds[0]).borderRightWidth === '1px' && tds.slice(1).every(td => getComputedStyle(td).borderRightWidth === '0px');
+  })()`) === true);
+  check('表头粗体', await evl(`getComputedStyle(document.querySelector('#view-subs th')).fontWeight`) === '700');
   check('状态胶囊行已移除', await evl(`!document.querySelector('#chips')`) === true);
   check('订阅状态列存在', await evl(`!!document.querySelector('#view-subs th[data-k="status"]')`) === true);
   check('订阅默认显示全部 6 行', await evl(`document.querySelectorAll('#subs-body tr').length`) === 6);
   check('状态胶囊按语义定色', await evl(`document.querySelectorAll('#subs-body .st.on').length`) === 4
     && await evl(`document.querySelectorAll('#subs-body .st.cmp').length`) === 1);
+  // 只给方块上色：在用绿实心、计划中蓝、到期不续黄、已结束红，字不上色
+  const stColors = await evl(`(() => {
+    const tok = n => { const i = document.createElement('i'); i.style.color = 'var(' + n + ')'; document.body.append(i);
+      const c = getComputedStyle(i).color; i.remove(); return c; };
+    const mark = v => { const d = document.createElement('div'); d.insertAdjacentHTML('beforeend', stPill(v)); document.body.append(d);
+      const el = d.firstChild, b = getComputedStyle(el, '::before');
+      const out = { text: getComputedStyle(el).color, fill: b.backgroundColor, edge: b.borderTopColor }; d.remove(); return out; };
+    const on = mark('Active'), plan = mark('Planned'), ending = mark('Ending'), ended = mark('Ended');
+    return { on, plan, ending, ended, ok: on.fill === tok('--t8') && on.edge === tok('--t8') && on.text === tok('--ink')
+      && plan.edge === tok('--t2') && plan.text === tok('--ink') && ending.edge === tok('--t7') && ending.text === tok('--ink')
+      && ended.edge === tok('--t5') && ended.text === tok('--ink-2') };
+  })()`);
+  check('状态只给方块上色：在用绿实心、计划中蓝、到期不续黄、已结束红，字不上色', stColors.ok, JSON.stringify(stColors));
+  // 周期按长短分组定色，只认系统周期列：自定义单选列里同名的值不跟着上色，认不出的档位不上色
+  const tones = await evl(`['Weekly', 'Monthly', 'Quarterly', 'Semiannual', 'Annual', 'Triennial', 'Every 90 days', 'Lifetime', 'Mystery']
+    .map(v => (tagFor('subs', 'cycle', v).match(/ t(\\d)"/) || [])[1] ?? '-').join()`);
+  check('周期按长短分组定色（月紫、季青、年棕、自定义天数粉、买断灰）', tones === '3,3,1,1,9,9,4,0,-', tones);
+  check('表格里的周期格带着分组色', await evl(`!!document.querySelector('#subs-body td[data-k="cycle"] .tag.t3')`) === true);
+  check('自定义单选列里同名的值不跟着周期上色', await evl(`tagFor('subs', 'category', 'Monthly')`) === '<span class="tag">Monthly</span>');
   check('VPS 状态列存在', await evl(`!!document.querySelector('#view-vps th[data-k="status"]')`) === true);
   check('＋新建行存在', await evl(`document.querySelectorAll('.newrow').length`) === 3);
 
@@ -165,12 +188,13 @@ export default async function (t) {
 
   /* 9b. 窄窗自动装容器：无手动列宽时表格等比压缩，右边框不越界，窗口变宽自动还原。
      有日期、金额这类一截就读不出的列可见时不压，退回自然列宽加横滚 */
-  await send('Emulation.setDeviceMetricsOverride', { width: 960, height: 1000, deviceScaleFactor: 2, mobile: false });
+  await send('Emulation.setDeviceMetricsOverride', { width: 760, height: 1000, deviceScaleFactor: 2, mobile: false });
   await sleep(600);
-  check('有日期列可见时窄窗不压缩、改横滚', await evl(`(() => {
+  const noSquash = await evl(`(() => {
     const wrap = document.querySelector('#view-subs');
-    return !wrap.querySelector('table').classList.contains('fixed') && wrap.scrollWidth > wrap.clientWidth;
-  })()`) === true);
+    return { fixed: wrap.querySelector('table').classList.contains('fixed'), sw: wrap.scrollWidth, cw: wrap.clientWidth };
+  })()`);
+  check('有日期列可见时窄窗不压缩、改横滚', !noSquash.fixed && noSquash.sw > noSquash.cw, JSON.stringify(noSquash));
   const hidBefore = await evl(`JSON.stringify(views.subs.hiddenCols || [])`);
   await evl(`views.subs.hiddenCols = [...document.querySelectorAll('#view-subs thead th')].map(t => t.dataset.k)
     .filter(k => COLS.subs[k] && TYPES[colType('subs', k)].whole); saveViews(); RENDER.subs()`);
@@ -223,7 +247,7 @@ export default async function (t) {
   check('表宽=列宽和', Math.abs(await tableW() - await thWidthSum()) <= 2, `table=${await tableW()} sum=${await thWidthSum()}`);
   // 这条量的是文字度量，前提是 --sans 栈点名的字体至少有一个装着；一个都没有的机器上
   // 它恒红且与改动无关。探针：同一串字用「候选字体, monospace」与纯 monospace 各量一次宽度
-  const NAMED_SANS = ['Avenir Next', 'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei'];
+  const NAMED_SANS = ['Helvetica Neue', 'Helvetica', 'Arial', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei'];
   const sansInstalled = await evl(`(() => {
     const probe = family => {
       const s = document.createElement('span');
@@ -238,7 +262,8 @@ export default async function (t) {
     return ${JSON.stringify(NAMED_SANS)}.some(f => probe('"' + f + '", monospace') !== base);
   })()`);
   if (sansInstalled) {
-    check('操作列按钮未截断', await evl(`(() => { const td = document.querySelector('#subs-body tr td:last-child'); return td.scrollWidth <= td.clientWidth + 2; })()`) === true);
+    const opsTd = await evl(`(() => { const td = document.querySelector('#subs-body tr td:last-child'); return { sw: td.scrollWidth, cw: td.clientWidth, th: document.querySelector('#view-subs th.ops')?.style.width }; })()`);
+    check('操作列按钮未截断', opsTd.sw <= opsTd.cw + 2, JSON.stringify(opsTd));
   } else {
     skip('操作列按钮未截断', `--sans 栈点名的字体本机一个都没有（${NAMED_SANS.join(' / ')}），量出来的宽度不作数`);
   }

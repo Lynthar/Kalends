@@ -325,6 +325,7 @@ export default async function (t) {
   await openAuto();
   await shot('27-auto-renew-form');
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
+  await waitFor(`document.documentElement.dataset.theme === 'dark'`);
   await sleep(300); // 输入框背景有 .2s 过渡，立刻拍会拍到浅底深字的半截
   await shot('27-auto-renew-form-dark');
   await send('Emulation.setEmulatedMedia', { features: [] });

@@ -22,16 +22,26 @@ export default async function (t) {
   check('刷新前设升序', await menuClick('#view-subs th[data-k="price"]', '升序'));
   await evl(`(() => { const s = document.querySelector('#up-window'); s.value = '14'; s.dispatchEvent(new Event('change')); })()`);
   await evl(`localStorage.setItem('kalends.upfold', '1')`);
+  await evl(`document.querySelector('#theme-toggle').click()`); // 系统是浅色，点一下记成深色
   await sleep(400);
+  // 外观要在首帧之前定下：<body> 一出现就记下 data-theme，那时 core.js 还没跑
+  const atBody = await send('Page.addScriptToEvaluateOnNewDocument', { source: `new MutationObserver((_, o) => {
+    if (document.body) { window.themeAtBody = document.documentElement.dataset.theme || ''; o.disconnect(); }
+  }).observe(document, { childList: true, subtree: true });` });
   await send('Page.navigate', { url: APP });
   for (let i = 0; i < 50; i++) { await sleep(200); if (await evl(`document.querySelector('#up-window')?.value`)) break; }
   await sleep(500);
+  await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: atBody.result.identifier });
+  check('刷新后保持深色，且在 body 出现之前就定下', await evl(`[window.themeAtBody, document.documentElement.dataset.theme,
+    document.querySelector('#theme-toggle').getAttribute('aria-pressed')].join()`) === 'dark,dark,true');
   check('刷新后窗口=14', await evl(`document.querySelector('#up-window').value`) === '14');
   check('刷新后保持折叠', await evl(`document.querySelector('#up-panel').classList.contains('folded')`) === true);
   check('刷新后首列分类', await evl(`document.querySelector('#view-subs thead th').dataset.k`) === 'category');
   check('刷新后 fixed 列宽', await evl(`document.querySelector('#view-subs table').classList.contains('fixed')`) === true);
   check('刷新后排序胶囊在', await evl(`!!document.querySelector('#view-pills .p-sort')`) === true);
   await shot('08-reloaded-folded');
+  await evl(`document.querySelector('#theme-toggle').click()`);
+  check('点回浅色＝与系统一致，不再记着', await evl(`localStorage.getItem('kalends.theme')`) === null);
 
   // 本机视图偏好来自 localStorage（旧代码、别的设备、手改都可能写下坏形状）：
   // 形状不对的项回默认，哪一张表都不能白屏；指着已不在的列的排序与类型覆写一并清掉
@@ -59,6 +69,9 @@ export default async function (t) {
   const block = await send('Page.addScriptToEvaluateOnNewDocument', { source: `Object.defineProperty(window, 'localStorage',
     { get() { throw new DOMException('Access is denied for this document.', 'SecurityError'); } });` });
   check('禁了站点存储，首页与表格照常渲染', await reload() && await rowsOf('subs') > 0);
+  await evl(`document.querySelector('#theme-toggle').click()`);
+  check('禁了存储，外观照样能切（只是不记）', await evl(`document.documentElement.dataset.theme`) === 'dark');
+  await evl(`document.querySelector('#theme-toggle').click()`);
   await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: block.result.identifier });
   // 「偏好存不进 localStorage」的 warn 是这一段期望的产物，异常不是
   const extra = consoleMsgs.splice(n0);

@@ -150,7 +150,7 @@ function openOptionsPop(tab, k, anchor) {
     const row = document.createElement('div');
     row.className = 'opt-row';
     row.draggable = true; // 手动拖动排序；↑↓ 是同功能替代（触屏要长按才拖得动）
-    row.innerHTML = `<button type="button" class="cdot t${o.c ?? tagHash(x)}" data-color title="颜色"></button>
+    row.innerHTML = `<button type="button" class="cdot${o.c == null ? '' : ` t${o.c}`}" data-color title="字的颜色"></button>
       <span class="fp-v">${tagFor(tab, k, x)}</span>
       <button type="button" class="btn link" data-up title="上移">↑</button>
       <button type="button" class="btn link" data-dn title="下移">↓</button>
@@ -174,24 +174,20 @@ function openOptionsPop(tab, k, anchor) {
       },
     });
     row.querySelector('[data-color]').onclick = () => {
-      // 换成十色色板行；自动=清掉指定色回到哈希。原位改色，不改变次序
+      // 换成色板行：第一块「默认」清掉指定色、回到正文色，其后按色号排。原位改色，不改变次序
       row.innerHTML = '';
       row.draggable = false;
       const strip = document.createElement('div');
       strip.className = 'cstrip';
-      for (let c = 0; c < 10; c++) {
+      for (const c of [null, ...CDOT_NAMES.keys()]) {
         const b = document.createElement('button');
         b.type = 'button';
-        b.className = `cdot t${c}${o.c === c ? ' on' : ''}`;
-        b.onclick = () => commitList(list => list.map(s => s.v === x ? { v: x, c } : s));
+        b.className = `cdot${c == null ? '' : ` t${c}`}${(o.c ?? null) === c ? ' on' : ''}`;
+        b.title = c == null ? '默认（正文色）' : CDOT_NAMES[c];
+        b.setAttribute('aria-label', b.title);
+        b.onclick = () => commitList(list => list.map(s => s.v === x ? (c == null ? { v: x } : { v: x, c }) : s));
         strip.appendChild(b);
       }
-      const auto = document.createElement('button');
-      auto.type = 'button';
-      auto.className = 'btn link';
-      auto.textContent = '自动';
-      auto.onclick = () => commitList(list => list.map(s => s.v === x ? { v: x } : s));
-      strip.appendChild(auto);
       row.appendChild(strip);
     };
     row.querySelector('[data-rn]').onclick = () => {

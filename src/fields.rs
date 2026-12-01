@@ -42,10 +42,12 @@ fn scope(conn: &Connection, tbl: &str) -> anyhow::Result<(&'static str, String)>
     Ok(("items", format!("collection_id={id}")))
 }
 
-// 选项存对象数组 [{v, c?, spend?, alert?, timeline?}]：v=值，c=标签调色板号 0..9
-//（缺省=前端按值哈希定色）；状态词表的选项另带三个语义标记，engine 据此判断
+// 选项存对象数组 [{v, c?, spend?, alert?, timeline?}]：v=值，c=字色色号 0..OPTION_COLORS
+//（缺省＝正文色）；状态词表的选项另带三个语义标记，engine 据此判断
 // 计支出 / 发提醒 / 上到期时间线。入参兼容纯字符串（老形态/顺手写法），一律常规化并按 v 去重。
 const SEM_FLAGS: &[&str] = &["spend", "alert", "timeline"];
+/// 选项字色的个数，与前端 `CDOT_NAMES` 同长：放行了前端没有样式的色号，存进去也只显示成正文色。
+const OPTION_COLORS: i64 = 18;
 
 /// 布尔标记只收 true/false 与 0/1：宽松地读，`"no"` 就成了真。
 fn flag(v: &Value, what: &str) -> anyhow::Result<bool> {
@@ -69,7 +71,7 @@ fn opts_array(b: &Value) -> anyhow::Result<Vec<Value>> {
             Value::String(s) => (s.trim().to_string(), None, None),
             Value::Object(o) => (
                 o.get("v").and_then(Value::as_str).ok_or_else(|| bad("选项的 v 要是文本"))?.trim().to_string(),
-                o.get("c").and_then(Value::as_i64).filter(|c| (0..10).contains(c)),
+                o.get("c").and_then(Value::as_i64).filter(|c| (0..OPTION_COLORS).contains(c)),
                 Some(o),
             ),
             _ => return Err(bad("选项要是文本或 {v} 对象")),
@@ -677,7 +679,7 @@ mod tests {
         }
     }
 
-    /// 选项清单落表前先常规化：文本收成 `{v}`、去首尾空白、空值丢掉、按 v 去重留第一个、色号只认 0..9、
+    /// 选项清单落表前先常规化：文本收成 `{v}`、去首尾空白、空值丢掉、按 v 去重留第一个、色号只认 `0..OPTION_COLORS`、
     /// 语义标记只在传了时落。只有 builtin=0 的 sel / multi 列能这么改，库不存在同样 400。
     #[tokio::test]
     async fn option_lists_are_normalized_before_they_are_stored() {
@@ -685,11 +687,11 @@ mod tests {
         let put = |tbl: &str, key: &str, options: Value| {
             call(&r, "PUT", "/api/fields/options", Some(json!({ "tbl": tbl, "key": key, "options": options })))
         };
-        let sent = json!([" a ", "", "a", { "v": "b", "c": 12 }, { "v": "c", "c": 4, "spend": 1 }, { "v": "d", "alert": false }]);
+        let sent = json!([" a ", "", "a", { "v": "b", "c": 18 }, { "v": "c", "c": 4, "spend": 1 }, { "v": "d", "alert": false }, { "v": "e", "c": 17 }]);
         assert_eq!(put("vps", "purpose", sent).await.0, StatusCode::OK);
         assert_eq!(
             options(&db, "vps", "purpose"),
-            json!([{ "v": "a" }, { "v": "b" }, { "v": "c", "c": 4, "spend": 1 }, { "v": "d", "alert": 0 }])
+            json!([{ "v": "a" }, { "v": "b" }, { "v": "c", "c": 4, "spend": 1 }, { "v": "d", "alert": 0 }, { "v": "e", "c": 17 }])
         );
         // 引擎真列、没有选项的类型、不存在的库
         for (tbl, key) in [("subs", "cycle"), ("vps", "product"), ("nope", "purpose")] {

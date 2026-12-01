@@ -1,6 +1,17 @@
 // 行：选区与批量删除、手动排序（pos）、真拖放、键盘挪行、拖手菜单。
 export default async function (t) {
   const { APP, sleep, post, raw, items, check, evl, shot, menuClick, waitFor } = t;
+  // 行首浮标（拖手、复选框）对齐名称图标的中线：两行高的行（VPS 名称下挂着产品名）按整行居中就低了半截
+  await evl(`switchTab('vps')`);
+  const gut = await evl(`[...document.querySelectorAll('#vps-body tr')].map(tr => {
+    const mid = el => { const b = el.getBoundingClientRect(); return b.top + b.height / 2; };
+    const icon = mid(tr.querySelector('.slogo'));
+    return { h: Math.round(tr.getBoundingClientRect().height),
+      box: +Math.abs(mid(tr.querySelector('.rgsel')) - icon).toFixed(1), grip: +Math.abs(mid(tr.querySelector('.rgrip')) - icon).toFixed(1) };
+  })`);
+  check('行首复选框与拖手对齐名称图标（含两行高的行）', gut.some(g => g.h >= 50) && gut.every(g => g.box <= 1 && g.grip <= 1),
+    JSON.stringify(gut));
+  await evl(`switchTab('subs')`);
   /* 17.16. 多选与批量删除：行末那颗「删」已经撤了，选区 + 批量条是唯一的删除出口。 */
   check('行末不再有「删」按钮',
     await evl(`!!document.querySelector('#subs-body tr td.ops [data-del]')`) === false);

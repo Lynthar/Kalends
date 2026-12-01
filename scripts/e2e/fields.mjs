@@ -30,6 +30,16 @@ export default async function (t) {
   await evl(`[...document.querySelectorAll('.cellpop .mi')].find(x => x.textContent.includes('官网')).click()`);
   // 等结果出现而不是等固定时长：慢机上往返更久，下一步会点在还没重绘完的表格上
   check('赋值后格内出现标签', await waitFor(`document.querySelector('#subs-body tr td[data-k="${ckey}"] .tag')?.textContent === '官网'`));
+  // 没指定颜色的选项用正文色：不带色号、字色就是 --ink（以前按值哈希自动上色）
+  check('没选颜色的选项是正文色', await evl(`(() => {
+    const g = document.querySelector('#subs-body tr td[data-k="${ckey}"] .tag');
+    const ink = getComputedStyle(document.documentElement).getPropertyValue('--ink').trim();
+    const probe = Object.assign(document.createElement('span'), { style: 'color:' + ink });
+    document.body.append(probe);
+    const want = getComputedStyle(probe).color;
+    probe.remove();
+    return !/\bt\d\b/.test(g.className) && getComputedStyle(g).color === want;
+  })()`) === true);
   check('三开编辑选项调色', await menuClick(`#view-subs th[data-k="${ckey}"]`, '编辑选项'));
   await evl(`(() => {
     const row = [...document.querySelectorAll('.optpop .opt-row')].find(r => r.textContent.includes('官网'));
@@ -39,6 +49,19 @@ export default async function (t) {
   await evl(`document.querySelector('.optpop .cstrip .cdot.t5').click()`);
   // 调色提交后重绘与重开浮层是同步连着的：等到新颜色出现，迟到的重开就不会再关掉下一步的浮层
   check('选项颜色应用到格内标签', await waitFor(`!!document.querySelector('#subs-body tr td[data-k="${ckey}"] .tag.t5')`));
+  check('选项颜色只给字上色，不带底色', await evl(`(() => {
+    const cs = getComputedStyle(document.querySelector('#subs-body tr td[data-k="${ckey}"] .tag.t5'));
+    return cs.backgroundColor === 'rgba(0, 0, 0, 0)' && cs.color !== getComputedStyle(document.body).color;
+  })()`) === true);
+  // 后加的颜色走同一条路：色板第二行的最后一色（色号 17）要被后端收下、格内照样上色
+  await evl(`[...document.querySelectorAll('.optpop .opt-row')].find(r => r.textContent.includes('官网'))?.querySelector('[data-color]').click()`);
+  await sleep(200);
+  check('色板是「默认」加 18 色', await evl(`document.querySelectorAll('.optpop .cstrip .cdot').length`) === 19);
+  await evl(`document.querySelector('.optpop .cstrip .cdot.t17').click()`);
+  check('后加的色号也存得下、格内照样上色', await waitFor(`(() => {
+    const t = document.querySelector('#subs-body tr td[data-k="${ckey}"] .tag.t17');
+    return !!t && getComputedStyle(t).color !== getComputedStyle(document.body).color;
+  })()`));
   await evl(`document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))`);
   await sleep(150);
   check('自定义列可筛选', await menuClick(`#view-subs th[data-k="${ckey}"]`, '筛选'));

@@ -145,6 +145,36 @@ function amtHtml(c, p) {
 // 空名条目（表尾新建的空行还没填）要有个看得见的占位，否则整格空着、⤢ 入口也难找
 const nameCell = n => (n ? esc(n) : '<span class="unnamed">未命名</span>');
 
+/// 名称前的图标：有图标用图，没有用首个字母或数字的方块（跳过国旗这类前缀符号）。
+/// 字母放 data-ch 由 CSS 画，免得混进名称格的 textContent
+function iconTile(logo, name) {
+  if (logo) return `<img class="slogo" src="/logos/${esc(logo)}" alt="" loading="lazy">`;
+  const ch = String(name || '').match(/[\p{L}\p{N}]/u)?.[0] || '·';
+  return `<span class="slogo mono" data-ch="${esc(ch.toUpperCase())}" aria-hidden="true"></span>`;
+}
+
+/// 本期还剩的比例（0–1）：本期起始日与到期日都由服务端给（engine::period_start），这里只算比例。
+/// 没有起始日、或本期还没开始（提前续费、账单日不变）给 null——画不出有意义的月相。
+function periodLeft(row) {
+  if (!row?.last_renewed || !row.due || row.days_left == null) return null;
+  const total = dayDiff(new Date(row.due + 'T00:00:00'), new Date(row.last_renewed + 'T00:00:00'));
+  if (total <= 0) return null;
+  return Math.min(1, Math.max(0, row.days_left) / total); // 提前续费、本期还没开始的剩得比一期还多，画满月
+}
+
+/// 月相：亮面＝本期还剩多少，暗面随日子过去从右往左长满（明暗交界是半椭圆，面积与过去的比例成正比）。
+/// 亮面、暗面、外圈各自定色（m-lit / m-sh / m-edge），不借正文色——借了深色下明暗就反过来。
+/// over＝已逾期，暗面涂满警示色。label 为空时只作装饰（旁边已有文字）。
+function moonSvg(left, { over = false, label = '' } = {}) {
+  const e = over ? 1 : 1 - left;
+  let d = '';
+  if (e >= 0.99) d = 'M12 3A9 9 0 1 1 12 21A9 9 0 1 1 12 3Z';
+  else if (e > 0.01) d = `M12 3A9 9 0 0 1 12 21A${(9 * Math.abs(1 - 2 * e)).toFixed(2)} 9 0 0 ${e > 0.5 ? 1 : 0} 12 3Z`;
+  const a = label ? `role="img" aria-label="${esc(label)}"` : 'aria-hidden="true"';
+  return `<svg class="moon${over ? ' over' : ''}" viewBox="0 0 24 24" ${a}><circle class="m-lit" cx="12" cy="12" r="9"/>`
+    + `${d ? `<path class="m-sh" d="${d}"/>` : ''}<circle class="m-edge" cx="12" cy="12" r="9"/></svg>`;
+}
+
 // 仅放行 http/https，防止 url 字段存入 javascript: 等协议
 function safeUrl(u) {
   try {
@@ -394,6 +424,7 @@ function write(key, run, { done, once } = {}) {
 function renderAll() {
   renderUpcoming();
   renderTotals();
+  renderOverview();
   syncColls();
   for (const c of colls()) renderColl(c.key);
 }
@@ -403,10 +434,32 @@ function renderAll() {
 const collName = key => (state.overview?.collections || []).find(c => c.key === key)?.name || key;
 // 入场动画只在开页那一轮播：每次写入后的刷新都整列重新浮起，看着像整页重载
 let upIntro = true;
+// 时间线条目对应的那一行（月相要它的本期起始日，图标要它或父条目的 logo）
+const upRow = it => (state[it.kind] || []).find(x => x.id === it.id);
+function upLogo(it) {
+  const r = upRow(it);
+  const p = r?.parent_id ? (state[it.kind] || []).find(x => x.id === r.parent_id) : null;
+  return r?.logo || p?.logo || '';
+}
+// 剩余天数的说法与紧迫档：逾期 / 3 天内 / 7 天内 / 更远
+const upClass = d => (d < 0 ? 'd-over' : d <= 3 ? 'd-soon' : d <= 7 ? 'd-week' : 'd-far');
+function upMoon(it, label) {
+  if (it.days_left < 0) return moonSvg(0, { over: true, label: label && '已逾期' });
+  const left = periodLeft(upRow(it));
+  return left == null ? '' : moonSvg(left, { label: label && `本期还剩 ${Math.round(left * 100)}%` });
+}
+const WEEKDAY = '日一二三四五六';
 function renderUpcoming() {
   const { upcoming, today } = state.overview;
-  $('#today-note').textContent = `今日 ${today}`;
+  $('#today-note').innerHTML = `<b>${esc(today)}</b><span>星期${WEEKDAY[new Date(today + 'T00:00:00Z').getUTCDay()] || ''}</span>`;
+  const lg = $('#up-legend');
+  if (!lg.childElementCount) {
+    lg.innerHTML = '<b>月相＝本期还剩多少</b>'
+      + [[1, '刚续过'], [0.5, '过半'], [0, '朔：到期日']].map(([l, t]) => `<span>${moonSvg(l)}${t}</span>`).join('')
+      + `<span class="over">${moonSvg(0, { over: true })}已逾期</span>`;
+  }
   $('#up-window').value = state.upWindow;
+  renderTimeline();
   const inWindow = it => state.upWindow === 'all' || it.days_left <= +state.upWindow;
   const items = upcoming.filter(inWindow);
   const ol = $('#up-list');
@@ -424,18 +477,19 @@ function renderUpcoming() {
   if (hiddenN > 0) more.textContent = `▾ 更远期还有 ${hiddenN} 项`;
   items.forEach((it, idx) => {
     const d = it.days_left;
-    const cls = d < 0 ? 'd-over' : d <= 3 ? 'd-soon' : d <= 7 ? 'd-week' : 'd-far';
-    const daysTxt = d < 0 ? `${-d}<small>天前</small>` : d === 0 ? `今<small>到期</small>` : `${d}<small>天后</small>`;
+    const [num, unit] = d < 0 ? [-d, '天前'] : d === 0 ? ['今', '到期'] : [d, '天后'];
     // muted＝不单独提醒：状态关了提醒（Ending 到期不续），或这期会自动续（auto）。还在时间线上，但不该催人
     const meta = [collName(it.kind), it.cycle, it.action, it.auto ? '自动续费' : it.muted ? '不提醒' : '']
       .filter(Boolean).join(' · ');
     const li = document.createElement('li');
-    li.className = cls + (it.muted ? ' quiet' : '');
+    li.className = upClass(d) + (it.muted ? ' quiet' : '');
     li.style.setProperty('--i', Math.min(idx, 12)); // 错峰封顶：长列表末尾不必干等一秒多
     li.innerHTML = `
-      <span class="days">${daysTxt}</span>
-      <span class="due">${esc(it.due)}</span>
+      <span class="days">${num}</span><span class="du">${unit}</span>
+      <span class="ph">${upMoon(it, true)}</span>
+      ${iconTile(upLogo(it), it.name)}
       <span class="what"><div class="nm">${esc(it.name)}</div><div class="meta">${esc(meta)}</div></span>
+      <span class="due">${esc(it.due)}</span>
       <span class="amt">${amtHtml(it.currency, it.price)}</span>
       <button class="btn mini ghost" data-renew="${esc(it.kind)}:${it.id}" type="button">已${esc(it.verb || '续费')}</button>`;
     ol.appendChild(li);
@@ -483,11 +537,92 @@ function renderUpcoming() {
   }
 }
 
-// 折叠只是视觉上收起：不 inert 的话里面的按钮仍在 Tab 序里，回车会对看不见的条目弹出续费确认
+/* ── 概览与三十天横轴 ── */
+const TL_DAYS = 30;
+function renderOverview() {
+  const up = state.overview.upcoming;
+  const soon = up.filter(u => u.days_left >= 0 && u.days_left <= TL_DAYS).length;
+  const over = up.filter(u => u.days_left < 0).length;
+  const s = $('#ov-soon'), o = $('#ov-over');
+  s.textContent = soon;
+  s.classList.toggle('zero', !soon);
+  o.textContent = over;
+  o.classList.toggle('zero', !over);
+  o.classList.toggle('hot', over > 0);
+}
+
+// 横轴刻度的日期：只给刻度标字，不碰到期日（到期日恒由服务端算）
+function tickDate(today, d) {
+  const t = new Date(today + 'T00:00:00Z');
+  t.setUTCDate(t.getUTCDate() + d);
+  return t.toISOString().slice(5, 10);
+}
+
+/* 标签量过宽度再分泳道：同一泳道里互不遮挡，竖线从上往下穿过下层泳道时被下层标签的底色盖住。
+   宽度不够（窄屏）或要排五道以上就退成只放图标、同一天往上叠——名字在下面的列表里。 */
+function renderTimeline() {
+  const box = $('#up-timeline');
+  const { upcoming, today } = state.overview;
+  const its = upcoming.filter(u => u.days_left <= TL_DAYS)
+    .sort((a, b) => a.days_left - b.days_left || String(a.name).localeCompare(String(b.name)));
+  box.hidden = !its.length;
+  const W = box.clientWidth;
+  if (!its.length || !W) return;
+  const n = f => its.filter(f).length;
+  box.setAttribute('aria-label', `未来三十天到期时间轴：逾期 ${n(u => u.days_left < 0)} 项，`
+    + `7 天内 ${n(u => u.days_left >= 0 && u.days_left <= 7)} 项，8 到 30 天 ${n(u => u.days_left > 7)} 项`);
+  const lay = compact => {
+    const [x0, zone, reserve, overX] = compact ? [44, 36, 20, 18] : [80, 64, 200, 28];
+    const x = d => (d < 0 ? overX : x0 + (W - x0 - reserve) * d / TL_DAYS);
+    const ticks = [0, 7, 14, 21, 28].map(d => `<span class="tl-tick${d ? '' : ' now'}" style="left:${x(d)}px">${d ? tickDate(today, d) : '今天'}</span>`);
+    box.classList.toggle('compact', compact);
+    box.innerHTML = `<div class="tl-zone" style="width:${zone}px;bottom:30px"></div><span class="tl-zone-l">逾期</span>
+      <div class="tl-axis" style="left:${x0}px"></div><div class="tl-today" style="left:${x0 - 1}px"></div>${ticks.join('')}`;
+    const els = its.map(it => {
+      const d = it.days_left;
+      const el = document.createElement('div');
+      el.className = `tl-it ${upClass(d).slice(2)}${it.muted ? ' quiet' : ''}`;
+      el.style.left = `${x(d)}px`;
+      const when = d < 0 ? `逾期 ${-d} 天` : d === 0 ? '今天' : `${d} 天`;
+      const tail = it.auto ? ' · 自动' : it.muted ? ' · 不提醒' : '';
+      el.innerHTML = compact ? iconTile(upLogo(it), it.name)
+        : `<span class="tl-lab">${upMoon(it, false)}${iconTile(upLogo(it), it.name)}<span class="tl-nm">${esc(it.name)}</span><span class="tl-d">${when}${tail}</span></span>
+          <span class="tl-stem"></span><span class="tl-dot"></span>`;
+      box.appendChild(el);
+      return el;
+    });
+    // 贪心分道：按横坐标从左往右，放进第一条右端已空出来的泳道
+    const ends = [];
+    const lanes = els.map(el => {
+      const left = parseFloat(el.style.left) - 9;
+      const right = left + (compact ? 22 : el.firstElementChild.offsetWidth + 6);
+      let k = ends.findIndex(e => e <= left);
+      if (k < 0) k = ends.length;
+      ends[k] = right;
+      return k;
+    });
+    return { els, lanes, n: ends.length };
+  };
+  let r = W < 560 ? null : lay(false);
+  if (!r || r.n > 5) r = lay(true);
+  const compact = box.classList.contains('compact');
+  box.style.height = `${compact ? 38 + r.n * 22 : 34 + r.n * 32}px`;
+  // 按泳道升序重排：下层泳道的标签后画，才盖得住上层条目穿下来的竖线
+  r.els.map((el, i) => [el, r.lanes[i]]).sort((a, b) => a[1] - b[1]).forEach(([el, k]) => {
+    if (compact) el.style.bottom = `${34 + k * 22}px`;
+    else el.style.top = `${k * 32}px`;
+    box.appendChild(el);
+  });
+}
+
+// 折叠只是视觉上收起：不 inert 的话里面的按钮仍在 Tab 序里，回车会对看不见的条目弹出续费确认。
+// 左栏的窗口档位与月相图例说的都是收起来的内容，一并藏起，折叠才真省下高度
 function syncUpFold() {
   $('#up-panel').classList.toggle('folded', state.upFolded);
   $('#up-toggle').setAttribute('aria-expanded', String(!state.upFolded));
   $('#up-body').inert = state.upFolded;
+  $('#up-panel .sec-ctl').hidden = state.upFolded;
+  $('#up-legend').hidden = state.upFolded;
 }
 
 function toggleUpFold() {
@@ -515,9 +650,23 @@ async function setUpWindow(v) {
 }
 
 $('#up-toggle').onclick = toggleUpFold;
-$('#up-title').onclick = toggleUpFold;
 $('#up-window').onchange = e => setUpWindow(e.target.value);
 $('#up-more').onclick = () => setUpWindow('all');
+
+// 外观只有两态：切到的那一档恰好和系统一致，就忘掉记忆、回到跟随系统（applyTheme 在 index.html 头部）
+function toggleTheme() {
+  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  const sys = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  themePref = next === sys ? null : next;
+  try {
+    if (themePref) localStorage.setItem('kalends.theme', themePref);
+    else localStorage.removeItem('kalends.theme');
+  } catch (e) { console.warn('外观存不进 localStorage，这次开着的页面照样切换，下次开页回到跟随系统：', e); }
+  applyTheme();
+}
+$('#theme-toggle').onclick = toggleTheme;
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
+applyTheme();
 
 // 续费后后端给不出到期日：多半是没有周期或买断，但存量里周期写坏、日期越界的也走到这里
 const NO_NEXT_DUE = '算不出下一个到期日（没有周期、买断，或周期与日期有误）';
@@ -612,9 +761,9 @@ function renderTotals() {
   for (const t of ts) {
     const div = document.createElement('div');
     div.className = 'cur';
-    div.innerHTML = `<span class="code">${esc(t.currency)}</span>
-      <span class="m">${t.monthly.toFixed(2)}<span style="font-size:.7rem">/月</span></span>
-      <span class="y">≈ ${t.annual.toFixed(2)} /年</span>`;
+    const [int, dec] = t.monthly.toFixed(2).split('.');
+    div.innerHTML = `<span class="m">${int}<small>.${dec}</small></span>
+      <span class="lbl"><span class="code">${esc(t.currency)}</span> 每月 <span class="y">· 年 ≈ ${t.annual.toFixed(2)}</span></span>`;
     el.appendChild(div);
   }
   $('#totals-hint').textContent = fxDisplay() ? `仅在订项，折算成 ${fxDisplay()}` : '仅在订项，分币种';

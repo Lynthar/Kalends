@@ -1,4 +1,4 @@
-/* 只读演示的顶部横幅。配色对齐 index.html 的 theme-color，深浅两套各写各的。 */
+/* 只读演示的顶部横幅。深浅两套跟页面的 data-theme 走（刊头月相能手动切外观）。 */
 .demo-bar {
   position: fixed; top: 0; left: 0; right: 0; z-index: 60;
   display: flex; flex-wrap: wrap; align-items: center; gap: .55rem;
@@ -13,7 +13,5 @@
 .demo-txt { opacity: .85; }
 .demo-link { color: inherit; text-underline-offset: .2em; }
 
-@media (prefers-color-scheme: dark) {
-  .demo-bar { background: #12241f; color: #cfe6dc; border-bottom-color: #23453b; }
-  .demo-tag { background: #cfe6dc; color: #12241f; }
-}
+[data-theme="dark"] .demo-bar { background: #12241f; color: #cfe6dc; border-bottom-color: #23453b; }
+[data-theme="dark"] .demo-tag { background: #cfe6dc; color: #12241f; }

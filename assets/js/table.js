@@ -12,16 +12,13 @@ const dayDiff = (a, b) => Math.round((a - b) / 864e5);
 // 不认识的存储键原样显示，别吞成空白（与后端 `engine::cycle_label` 同一写法）
 const cycleText = it => it.cycle === 'days' ? `Every ${it.cycle_days ?? '?'} days` : (CYCLE_LABEL[it.cycle] || it.cycle || '');
 
-// Notion 式彩色标签：值哈希定色，同值全站同色
-function tagHash(s) {
-  let h = 0;
-  for (const c of String(s)) h = (h * 31 + c.codePointAt(0)) >>> 0;
-  return h % 10;
-}
+// 选项的字色，次序即存储的色号（options[].c），只许往后追加：与后端 fields::OPTION_COLORS 同长，
+// 色号一旦存进库就不能改意思
+const CDOT_NAMES = ['灰', '青', '蓝', '紫', '粉', '红', '橙', '黄', '绿', '棕', '绯红', '豆沙', '橄榄', '苔绿', '石青', '雾蓝', '靛', '藕荷'];
 const splitVals = s => String(s).split(/[,，、/]+/).map(x => x.trim()).filter(Boolean);
 
-// 状态词的语义定色（Notion status 式），未列出的词走默认灰底
-const ST_CLASS = { Active: 'on', Planned: 'plan', Deferred: 'cmp', Ending: 'warn' };
+// 状态词的定色（Notion status 式），未列出的词走默认灰
+const ST_CLASS = { Active: 'on', Planned: 'plan', Deferred: 'cmp', Ending: 'warn', Ended: 'end' };
 const stPill = v => v ? `<span class="st${ST_CLASS[v] ? ' ' + ST_CLASS[v] : ''}">${esc(v)}</span>` : '';
 
 /* 字段类型（Notion 式）：每列必属其一，驱动表头图标、排序、筛选操作符与单元格造型。
@@ -107,12 +104,23 @@ async function fetchFields() {
 
 async function refreshFields() { state.fields = await fetchFields(); }
 
-// 选项定色：字段词表里指定了调色板号就用它，否则按值哈希（同值全站同色的兜底）
+// 选项定色：字段词表里指定了色号就用那种字色，没指定就是正文色
 const storedOpts = (tab, k) => fieldOf(tab, k)?.options || [];
+// 系统周期列按长短分组定色（不开放自选，按 CYCLE_RANK 的天数切）：周 / 月紫、季 / 半年青、年及以上棕、
+// 自定义天数粉、买断灰；避开状态方块的绿蓝黄红，青离 Active 的绿最近，所以给最少见的季付。
+// 拿到的是显示文案（cycleText）：Every N days 归自定义天数，其余按 CYCLE_LABEL 反查存储键
+function cycleTone(tab, k, s) {
+  if (k !== 'cycle' || fieldOf(tab, k)?.src !== 'col') return undefined;
+  if (s.startsWith('Every ')) return 4;
+  const key = Object.keys(CYCLE_LABEL).find(x => CYCLE_LABEL[x] === s);
+  const days = CYCLE_RANK[key];
+  if (days == null) return undefined;
+  return key === 'lifetime' ? 0 : days <= 31 ? 3 : days <= 182 ? 1 : 9;
+}
 function tagFor(tab, k, v) {
   const s = String(v);
-  const c = storedOpts(tab, k).find(o => o.v === s)?.c;
-  return `<span class="tag t${c ?? tagHash(s)}">${esc(s)}</span>`;
+  const c = storedOpts(tab, k).find(o => o.v === s)?.c ?? cycleTone(tab, k, s);
+  return `<span class="tag${c == null ? '' : ` t${c}`}">${esc(s)}</span>`;
 }
 const tagsFor = (tab, k, arr) => (arr || []).map(v => tagFor(tab, k, v)).join('');
 
@@ -361,7 +369,7 @@ function applyWidths(tab) {
     let px = w[th.dataset.k];
     if (!(px > 0)) {
       // 冻结后才恢复显示的列没有存宽：按当前渲染宽补冻结，量不到（表在隐藏页）就先不锁表宽
-      px = Math.round(th.getBoundingClientRect().width);
+      px = Math.ceil(th.getBoundingClientRect().width);
       if (px < 8) { table.style.width = ''; return; }
       w[th.dataset.k] = px;
     }
@@ -393,7 +401,7 @@ function fitWidths(tab, thead, table) {
   // 等比压缩必然截到日期、金额这类一截就读不出的列（TYPES[t].whole，「2026-…」）：有它们可见就不压，
   // 退回自然列宽加横滚
   if (nat.some(x => !x.ops && TYPES[colType(tab, x.t.dataset.k)].whole)) return;
-  const fitted = new Map(nat.filter(x => x.ops).map(x => [x.t, Math.round(x.w)]));
+  const fitted = new Map(nat.filter(x => x.ops).map(x => [x.t, Math.ceil(x.w)]));
   let pool = nat.filter(x => !x.ops);
   let room = avail - [...fitted.values()].reduce((s, x) => s + x, 0);
   for (let guard = 0; guard < nat.length; guard++) {
@@ -416,12 +424,12 @@ function fitWidths(tab, thead, table) {
 }
 
 // 首次动宽先把当前渲染宽整表冻结成存储值（可见列，含操作列；fit 压缩过就是压缩后的值），
-// 避免切 fixed 布局时其余列跳动。
+// 避免切 fixed 布局时其余列跳动。向上取整：舍掉零点几像素，fixed 布局下整颗按钮会被省略号吃掉
 function freezeWidths(tab) {
   const v = views[tab];
   const hid = v.hiddenCols || [];
   $(HEAD_SEL[tab]).querySelectorAll('th').forEach(t => {
-    if (!hid.includes(t.dataset.k) && t.style.display !== 'none') v.widths[t.dataset.k] = Math.round(t.getBoundingClientRect().width);
+    if (!hid.includes(t.dataset.k) && t.style.display !== 'none') v.widths[t.dataset.k] = Math.ceil(t.getBoundingClientRect().width);
   });
   applyWidths(tab);
 }

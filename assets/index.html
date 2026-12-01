@@ -3,94 +3,123 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#f3faf7" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0b1715" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#ffffff">
 <title>Kalends · 朔日台账</title>
 <link rel="stylesheet" href="/style.css">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/icon.svg">
+<script>
+// 外观要在首帧之前定下，否则深色用户每次开页先闪一下白。样式只认 data-theme，
+// themePref 是本设备记住的 light / dark，null＝跟随系统；theme-color 取 --bg，不另写色值
+let themePref = null;
+try { themePref = localStorage.getItem('kalends.theme'); } catch {}
+function applyTheme() {
+  const root = document.documentElement;
+  const dark = themePref === 'light' || themePref === 'dark'
+    ? themePref === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+  root.dataset.theme = dark ? 'dark' : 'light';
+  document.querySelector('meta[name="theme-color"]').content = getComputedStyle(root).getPropertyValue('--bg').trim();
+  const btn = document.getElementById('theme-toggle');
+  if (btn) {
+    btn.setAttribute('aria-pressed', String(dark));
+    btn.title = dark ? '切换到浅色' : '切换到深色';
+  }
+}
+applyTheme();
+</script>
 </head>
 <body>
 
 <header class="masthead">
   <div class="brand">
+    <button id="theme-toggle" class="theme-toggle" type="button" aria-label="深色外观" aria-pressed="false">
     <svg class="brand-moon" viewBox="0 0 512 512" aria-hidden="true">
       <defs>
-        <linearGradient id="bm-grad" x1="1" y1="0" x2="0" y2="1">
-          <stop class="bm1" offset="0"/><stop class="bm2" offset="1"/>
-        </linearGradient>
-        <radialGradient id="bm-halo">
-          <stop class="bmh1" offset="0"/><stop class="bmh2" offset="1"/>
-        </radialGradient>
         <mask id="bm-cres">
           <circle cx="256" cy="256" r="216" fill="#fff"/>
-          <circle cx="174" cy="323" r="201" fill="#000"/>
+          <circle class="bm-shade" cx="174" cy="323" r="201" fill="#000"/>
         </mask>
       </defs>
-      <circle cx="256" cy="256" r="252" fill="url(#bm-halo)"/>
-      <circle cx="256" cy="256" r="216" fill="url(#bm-grad)" mask="url(#bm-cres)"/>
+      <circle class="bm-disc" cx="256" cy="256" r="216" mask="url(#bm-cres)"/>
     </svg>
+    </button>
     <div class="brand-text">
       <h1>Kalends</h1>
       <span class="brand-sub">朔日台账</span>
     </div>
   </div>
+  <span class="today" id="today-note"></span>
   <button id="btn-settings" class="btn ghost" type="button">设置</button>
 </header>
 
 <main>
 <p id="boot-note" class="boot-note" role="alert" hidden></p>
 <div id="page-renewals">
-  <section class="panel hero" id="up-panel">
-    <div class="rubric-row">
-      <button id="up-toggle" class="chev-btn" type="button" aria-expanded="true" aria-controls="up-body" title="折叠 / 展开"><span class="chev"></span></button>
-      <h2 class="rubric" id="up-title">即将到期</h2>
+  <section class="overview" aria-label="概览">
+    <div class="ov-cell">
+      <div class="ov-n" id="ov-soon">0</div>
+      <div class="ov-l">项在 30 天内到期</div>
+    </div>
+    <div class="ov-cell">
+      <div class="ov-n" id="ov-over">0</div>
+      <div class="ov-l">项已逾期</div>
+    </div>
+    <div class="ov-cell">
+      <div id="totals" class="totals"></div>
+      <div class="ov-l"><span class="note" id="totals-hint">仅在订项，分币种</span></div>
+      <p class="note" id="totals-note" hidden></p>
+    </div>
+  </section>
+
+  <section class="sec" id="up-panel" aria-labelledby="up-title">
+    <div class="sec-head">
+      <div class="sec-no">01</div>
+      <h2 class="rubric" id="up-title"><button id="up-toggle" class="fold" type="button" aria-expanded="true" aria-controls="up-body"><span class="tri" aria-hidden="true"></span>即将到期</button></h2>
       <span id="up-summary" class="up-summary" hidden></span>
-      <select id="up-window" class="mini-select tiny" title="显示窗口" aria-label="到期显示窗口">
-        <option value="7">7 天内</option>
-        <option value="14">14 天内</option>
-        <option value="30">30 天内</option>
-        <option value="60">60 天内</option>
-        <option value="90">90 天内</option>
-        <option value="180">半年内</option>
-        <option value="all">全部</option>
-      </select>
-      <span class="note" id="today-note"></span>
+      <label class="sec-ctl">下方列表
+        <select id="up-window" class="mini-select tiny" title="显示窗口" aria-label="到期显示窗口">
+          <option value="7">7 天内</option>
+          <option value="14">14 天内</option>
+          <option value="30">30 天内</option>
+          <option value="60">60 天内</option>
+          <option value="90">90 天内</option>
+          <option value="180">半年内</option>
+          <option value="all">全部</option>
+        </select>
+      </label>
+      <div class="legend" id="up-legend" aria-hidden="true"></div>
     </div>
-    <div id="up-body" class="up-body">
-      <div class="up-inner">
-        <ol id="up-list" class="ledger"></ol>
-        <button id="up-more" class="up-more" type="button" hidden></button>
-        <p id="up-empty" class="empty" hidden>◌ 朔日无账，诸项安然</p>
+    <div class="sec-body">
+      <div id="up-body" class="up-body">
+        <div class="up-inner">
+          <div id="up-timeline" class="tl" role="img"></div>
+          <ol id="up-list" class="ledger"></ol>
+          <button id="up-more" class="up-more" type="button" hidden></button>
+          <p id="up-empty" class="empty" hidden>◌ 朔日无账，诸项安然</p>
+        </div>
       </div>
+      <!-- 点名不进折叠区：折叠是持久的，折起来就看不见的点名等于没有 -->
+      <p id="up-undated" class="note undated" hidden></p>
+      <p id="up-off" class="note off-timeline" hidden></p>
+      <p id="up-unknown" class="note unknown-status" hidden></p>
     </div>
-    <!-- 点名不进折叠区：折叠是持久的，折起来就看不见的点名等于没有 -->
-    <p id="up-undated" class="note undated" hidden></p>
-    <p id="up-off" class="note off-timeline" hidden></p>
-    <p id="up-unknown" class="note unknown-status" hidden></p>
   </section>
 
-  <section class="panel">
-    <div class="rubric-row">
-      <h2 class="rubric">月度支出</h2>
-      <span class="note" id="totals-hint">仅在订项，分币种</span>
-    </div>
-    <div id="totals" class="totals"></div>
-    <p class="note" id="totals-note" hidden></p>
-  </section>
-
-  <section class="panel">
+  <section class="sec sec-lib" aria-labelledby="lib-title">
     <div class="tabbar">
+      <span class="sec-no">02</span>
+      <h2 class="rubric" id="lib-title">库</h2>
       <div class="tabs" role="group" aria-label="库">
         <button class="tab on" data-tab="subs" type="button">订阅</button>
         <button class="tab" data-tab="sims" type="button">SIM 卡</button>
         <button class="tab" data-tab="vps" type="button">VPS</button>
       </div>
+      <button id="coll-add" class="addlib" type="button" title="建一个新库">＋ 新增库</button>
       <div class="tab-actions">
-        <button id="coll-settings" class="coll-gear" type="button" aria-label="库设置" title="当前库的设置：改名 / 图标 / 续费起算 / 字段顺序">⚙</button>
         <input id="t-search" class="searchbox slim" placeholder="搜索本表…" aria-label="在当前库里搜索">
-        <button id="coll-add" class="btn primary" type="button" title="建一个新库">＋ 新增库</button>
+        <button id="coll-settings" class="btn ghost" type="button" aria-label="库设置" title="当前库的设置：改名 / 图标 / 续费起算 / 字段顺序">库设置</button>
+        <button id="item-add" class="btn primary" type="button" title="在当前库的表尾新建一条">新建条目</button>
       </div>
     </div>
     <p id="coll-none" class="empty" hidden>还没有库——点「＋ 新增库」建第一个</p>
@@ -120,7 +149,7 @@
 </div>
 </main>
 
-<footer class="colophon">KALENDAE · 罗马历朔日，收账之日</footer>
+<footer class="colophon">Kalendae · 罗马历朔日，收账之日</footer>
 
 
 

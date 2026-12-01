@@ -199,29 +199,25 @@ function syncColls() {
   });
   // 当前标签指向一个不存在的库（删空之后又建了一个）：落到第一个，否则新表建好却是隐藏的
   if (colls().length && !keys.has(state.tab)) switchTab(colls()[0].key);
-  // 一个库都不剩时 ⚙ 没有可设置的对象，点了也没反应：藏起来，换一句引导
+  // 一个库都不剩时「库设置」「新建条目」没有对象，点了也没反应：藏起来，换一句引导
   $('#coll-settings').hidden = !colls().length;
+  $('#item-add').hidden = !colls().length;
   $('#coll-none').hidden = colls().length > 0;
   saveViews();
 }
 
 /* ── 通用行渲染 ── */
+// 剩余天数一格：月相画本期还剩多少，旁边写「剩几天 / 本期几天」——列名已是剩余天数，格里不再重复字。
+// 提前续费、本期还没开始的照样写（36 / 30），同一行的上次续费与下次到期看得出缘故
 function leftBar(it) {
   if (it.days_left == null) return '<span class="muted">—</span>';
   const left = it.days_left;
-  if (it.last_renewed && it.due) {
-    const total = dayDiff(new Date(it.due + 'T00:00:00'), new Date(it.last_renewed + 'T00:00:00'));
-    // left > total ⟺ last_renewed 在未来＝本期还没开始（提前续费 + 账单日不变的合法
-    // 状态）。照旧画进度条就是「剩 37 天 / 31」配一根空槽——直接说清本期哪天起算
-    if (total > 0 && left > total) return esc(`剩 ${left} 天（本期 ${it.last_renewed} 起）`);
-    if (total > 0) {
-      // 条画的是还剩多少（与标签同向），随日子过去变短；超期就空
-      const pct = Math.min(100, Math.max(0, left / total * 100));
-      const lbl = left < 0 ? `已超期 ${-left} 天` : `剩 ${left} 天 / ${total}`;
-      return `<div class="bar"><div class="track"><div class="fill" style="width:${pct}%"></div></div><div class="lbl">${lbl}</div></div>`;
-    }
-  }
-  return esc(left < 0 ? `已超期 ${-left} 天` : `剩 ${left} 天`);
+  if (left < 0) return `<span class="left over">${moonSvg(0, { over: true })}已超期 ${-left} 天</span>`;
+  const total = it.last_renewed && it.due
+    ? dayDiff(new Date(it.due + 'T00:00:00'), new Date(it.last_renewed + 'T00:00:00')) : 0;
+  const frac = periodLeft(it);
+  if (frac == null) return esc(String(left));
+  return `<span class="left">${moonSvg(frac, { label: `本期还剩 ${Math.round(frac * 100)}%` })}${left} / ${total}</span>`;
 }
 
 function renderColl(key) {
@@ -264,7 +260,7 @@ function renderColl(key) {
     const tds = fields.map(f => {
       const v = fieldVal(f, it);
       if (f.key === entry) {
-        return `<td>${hasKids ? `<button class="tgl" data-tgl type="button" title="折叠 / 展开子行">${collapsed.has(it.id) ? '▸' : '▾'}</button>` : ''}${(!depth && parent) ? `<span class="sub-parent">${esc(parent.name)} ↳ </span>` : ''}${logoOf(it) ? `<img class="slogo" src="/logos/${esc(logoOf(it))}" alt="" loading="lazy">` : ''}${nameCell(it.name)}${it.auto_renew && autoAllowed(key, it.status, it.cycle, it.cycle_days) ? '<span class="automark">自动</span>' : ''}${safeUrl(it.url) ? ` <a class="btn link" href="${esc(safeUrl(it.url))}" target="_blank" rel="noreferrer">↗</a>` : ''}<button class="rowopen" data-open type="button" title="打开详情">⤢</button>${sub ? `<div class="muted" style="font-size:.75rem">${subTel ? TYPES.tel.cell(sub) : esc(sub)}</div>` : ''}</td>`;
+        return `<td>${hasKids ? `<button class="tgl" data-tgl type="button" title="折叠 / 展开子行">${collapsed.has(it.id) ? '▸' : '▾'}</button>` : ''}${(!depth && parent) ? `<span class="sub-parent">${esc(parent.name)} ↳ </span>` : ''}<span class="nmw">${iconTile(logoOf(it), it.name)}<span>${nameCell(it.name)}</span></span>${it.auto_renew && autoAllowed(key, it.status, it.cycle, it.cycle_days) ? '<span class="automark">自动</span>' : ''}${safeUrl(it.url) ? ` <a class="btn link" href="${esc(safeUrl(it.url))}" target="_blank" rel="noreferrer">↗</a>` : ''}<button class="rowopen" data-open type="button" title="打开详情">⤢</button>${sub ? `<div class="muted" style="font-size:.75rem">${subTel ? TYPES.tel.cell(sub) : esc(sub)}</div>` : ''}</td>`;
       }
       if (f.key === 'left') return `<td class="wide">${leftBar(it)}</td>`;
       if (f.key === 'price') {
@@ -966,6 +962,8 @@ document.addEventListener('submit', async e => {
 });
 
 $('#coll-add').onclick = () => openCollDialog(null);
+// 与表尾「＋ 新建」同一个动作：长表里不用先滚到底
+$('#item-add').onclick = () => { if (collOf(state.tab)) addRowInline(state.tab); };
 $('#coll-settings').onclick = () => {
   const c = collOf(state.tab);
   if (c) openCollDialog(c);

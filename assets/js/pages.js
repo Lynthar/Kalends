@@ -43,7 +43,10 @@ window.addEventListener('scroll', e => {
 let refitTimer;
 window.addEventListener('resize', () => {
   clearTimeout(refitTimer);
-  refitTimer = setTimeout(() => applyWidths(state.tab), 150);
+  refitTimer = setTimeout(() => {
+    applyWidths(state.tab);
+    if (state.overview) renderTimeline(); // 横轴的位置与泳道按容器宽度排
+  }, 150);
 });
 
 syncUpFold();
@@ -52,6 +55,8 @@ $('#t-search').value = views[state.tab]?.q || '';
 async function boot() {
   // 各库的表头与 COLS 由 loadAll → syncColls → ensureCollDom 按字段注册表生成。
   await loadAll();
+  // 横轴按标签量出来的宽度分泳道：字体晚到的话宽度会变，到了再排一遍
+  document.fonts?.ready.then(() => state.overview && renderTimeline());
 }
 
 // 首屏没加载成功时页面是个空壳，toast 几秒就消失：原因写进页面常驻，直到下一次加载成功

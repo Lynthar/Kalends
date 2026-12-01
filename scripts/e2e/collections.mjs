@@ -774,8 +774,8 @@ export default async function (t) {
   check('整行回读再 PATCH（带着算出来的上次续费）照常放行',
     (await patch(`/api/items/${acEnd.id}`, { ...(await acRow()), name: '月末·改名' })).ok && (await acRow()).name === '月末·改名');
   await fetch(`${APP}api/collections/${acColl.id}`, { method: 'DELETE' });
-  // 提前续费（按日程续费会产生「未来的本期起始」）：本期还没开始，照旧画进度条就是「剩 35 天 / 30」配一根空槽，
-  // 看着像算错了。SIM 库的剩余天数缺省就在表上
+  // 提前续费（按日程续费会产生「未来的本期起始」）：本期还没开始，剩得比一期还多，照样写「35 / 30」、画满月，
+  // 同一行的上次续费与下次到期看得出缘故。SIM 库的剩余天数缺省就在表上
   const acItem = await mk('sims', { name: '提前保了号', status: 'Active', cycle: 'days', cycle_days: 30, next_renewal: day(35) });
   await evl(`loadAll()`);
   await sleep(800);
@@ -784,16 +784,17 @@ export default async function (t) {
   const acLeft = (await evl(
     `document.querySelector('#sims-body tr[data-id="${acItem.id}"] td[data-k="left"]')?.textContent || ''`))
     .replace(/\s+/g, ' ');
-  check('本期还没开始时不画进度条，改说清本期哪天起算',
-    acLeft.includes('剩 35 天') && acLeft.includes(day(5)) && !acLeft.includes('/ 30'), acLeft);
-  // 条的长度是剩余占比、与标签同向：Ultra 剩 80 / 90 该接近满，Giffgaff 剩 6 / 181 只剩一点。
-  // 画成已过占比（修前的样子）两者正好倒过来：Ultra 11%、Giffgaff 97%
+  const acMoon = await evl(`document.querySelector('#sims-body tr[data-id="${acItem.id}"] td[data-k="left"] .moon')?.getAttribute('aria-label') || ''`);
+  check('本期还没开始时照样写「35 / 30」并画满月', acLeft.trim() === '35 / 30' && acMoon === '本期还剩 100%', `${acLeft} | ${acMoon}`);
+  // 月相的亮面是剩余占比、与标签同向：Ultra 剩 80 / 90 该接近满月，Giffgaff 剩 6 / 181 只剩一线。
+  // 画成已过占比的话两者正好倒过来：Ultra 11%、Giffgaff 97%
   const acFill = async name => {
     const row = (await items('sims')).find(r => r.name.includes(name));
-    return parseFloat(await evl(`document.querySelector('#sims-body tr[data-id="${row.id}"] .fill')?.style.width || '-1'`));
+    const lbl = await evl(`document.querySelector('#sims-body tr[data-id="${row.id}"] .left .moon')?.getAttribute('aria-label') || ''`);
+    return +(lbl.match(/(\d+)%/)?.[1] ?? -1);
   };
   const [acUltra, acGiff] = [await acFill('Ultra'), await acFill('Giffgaff')];
-  check('剩余天数的进度条画的是还剩多少', acUltra > 85 && acUltra < 92 && acGiff > 2 && acGiff < 5, `Ultra ${acUltra}% / Giffgaff ${acGiff}%`);
+  check('剩余天数的月相画的是还剩多少', acUltra > 85 && acUltra < 92 && acGiff > 2 && acGiff < 5, `Ultra ${acUltra}% / Giffgaff ${acGiff}%`);
   // 拍在该看的状态下：表格在页面下半，不滚过去截出来的是首页那一屏
   await evl(`document.querySelector('#sims-body tr[data-id="${acItem.id}"]')?.scrollIntoView({ block: 'center' })`);
   await sleep(400);

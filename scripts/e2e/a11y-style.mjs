@@ -13,10 +13,25 @@ const NOTE_CONTRAST = `(() => {${CONTRAST}
   const ink = rgbOf(getComputedStyle(document.querySelector('#up-undated')).color);
   return ['--bg', '--surface', '--surface-2'].map(b => +ratio(ink, token(b)).toFixed(2));
 })()`;
-// 设置框顶的坏配置原因是红色小字，框底是 --surface：是 --coral-ink 且过 4.5
+// 设置框顶的坏配置原因是红色小字，框底是 --surface：是 --signal 且过 4.5
 const SETTINGS_NOTE = `(() => {${CONTRAST}
   const ink = rgbOf(getComputedStyle(document.querySelector('#settings-note')).color);
-  return { red: ink.join() === token('--coral-ink').join(), ratio: +ratio(ink, token('--surface')).toFixed(2) };
+  return { red: ink.join() === token('--signal').join(), ratio: +ratio(ink, token('--surface')).toFixed(2) };
+})()`;
+
+// toast 是唯一的成败反馈：成功与失败两种底上的字都要过 4.5
+const TOAST_CONTRAST = `(() => {${CONTRAST}
+  const t = document.querySelector('#toast');
+  const one = err => { t.classList.toggle('err', err); const cs = getComputedStyle(t);
+    return +ratio(rgbOf(cs.color), rgbOf(cs.backgroundColor)).toFixed(2); };
+  const out = [one(false), one(true)];
+  t.classList.remove('err');
+  return out;
+})()`;
+
+// 选项的全部字色（CDOT_NAMES 有几种就量几种）：只有字没有底，在页面底与悬停底（--surface-2）上都要过 4.5
+const TAG_CONTRAST = `(() => {${CONTRAST}
+  return CDOT_NAMES.flatMap((_, i) => ['--bg', '--surface-2'].map(b => +ratio(token('--t' + i), token(b)).toFixed(2)));
 })()`;
 
 // 自定义列的列名是水色小字：是 --aqua-ink，表头底与悬停底（--surface-2）上都要过 4.5
@@ -30,18 +45,13 @@ export default async function (t) {
   const { APP, sleep, fields, check, skip, send, evl, shot, waitFor, settle } = t;
   /* 17. 深色 */
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
+  check('没记过外观时跟着系统切到深色', await waitFor(`document.documentElement.dataset.theme === 'dark'`));
   await sleep(400);
   await shot('09-dark');
-  // toast 是唯一的成败反馈：白字压在渐变上，成功与失败两种底的两端都要过 4.5
-  const toastRatios = await evl(`(() => {${CONTRAST}
-    const t = document.querySelector('#toast');
-    const ends = err => { t.classList.toggle('err', err); const cs = getComputedStyle(t);
-      return cs.backgroundImage.match(/rgba?\\([^)]+\\)/g).map(c => +ratio(rgbOf(cs.color), rgbOf(c)).toFixed(2)); };
-    const out = [...ends(false), ...ends(true)];
-    t.classList.remove('err');
-    return out;
-  })()`);
-  check('深色 toast 白字在两种底的渐变两端都过 4.5', toastRatios.every(r => r >= 4.5), JSON.stringify(toastRatios));
+  const toastRatios = await evl(TOAST_CONTRAST);
+  check('深色 toast 成功与失败两种底上的字都过 4.5', toastRatios.every(r => r >= 4.5), JSON.stringify(toastRatios));
+  const darkTags = await evl(TAG_CONTRAST);
+  check('深色选项全部 18 种字色在页面底与悬停底上都过 4.5', darkTags.length === 36 && darkTags.every(r => r >= 4.5), JSON.stringify(darkTags));
   const darkNote = await evl(NOTE_CONTRAST);
   check('深色点名行在三种底上都过 4.5', darkNote.every(r => r >= 4.5), JSON.stringify(darkNote));
   const darkSetNote = await evl(SETTINGS_NOTE);
@@ -52,6 +62,7 @@ export default async function (t) {
 
 
   await send('Emulation.setEmulatedMedia', { features: [] }); // 下面的对比度算的是浅色
+  await waitFor(`document.documentElement.dataset.theme === 'light'`);
   await sleep(300);
 
   /* 17.12. 键盘可达性：表头属性菜单是排序/筛选/改列/删列的唯一入口，只挂 click 就等于
@@ -155,7 +166,8 @@ export default async function (t) {
     await waitFor(`!!document.querySelector('.cellpop ${sel}')`);
     const r = await evl(`(() => {
       const i = document.querySelector('.cellpop ${sel}');
-      return { name: i?.getAttribute('aria-label') || '', radius: i ? getComputedStyle(i).borderTopLeftRadius : '' };
+      const cs = i && getComputedStyle(i);
+      return { name: i?.getAttribute('aria-label') || '', border: cs ? [cs.borderTopWidth, cs.borderTopStyle].join(' ') : '' };
     })()`);
     await evl('closePop()');
     return r;
@@ -166,8 +178,10 @@ export default async function (t) {
   check('单选的「新选项」框有可访问名', selAdd.name !== '');
   const multiAdd = await popInput('sims', 'forms', '.opt-add input');
   check('多选的「新选项」框有可访问名', multiAdd.name !== '');
-  check('浮层里不在 .fp-form 中的输入框也有统一造型', [noteIn, selAdd, multiAdd].every(x => x.radius === '10px'),
-    JSON.stringify([noteIn.radius, selAdd.radius, multiAdd.radius]));
+  // 浏览器默认是 2px 内凹边框：都是 1px 实线细框才说明 .fp-q 的造型落到了每一个上（颜色随焦点变，不比）
+  check('浮层里不在 .fp-form 中的输入框也有统一造型',
+    [noteIn, selAdd, multiAdd].every(x => x.border === '1px solid'),
+    JSON.stringify([noteIn.border, selAdd.border, multiAdd.border]));
   await evl(`switchTab('subs')`);
 
   // 字段浮层（加状态值、新建列、改列名、选项的新增与改名）同样只有 placeholder 或什么都没有
@@ -195,16 +209,67 @@ export default async function (t) {
   check('浅色点名行在三种底上都过 4.5', lightNote.every(r => r >= 4.5), JSON.stringify(lightNote));
   const lightSetNote = await evl(SETTINGS_NOTE);
   check('浅色设置框的坏配置原因是红字且过 4.5', lightSetNote.red && lightSetNote.ratio >= 4.5, JSON.stringify(lightSetNote));
+  const lightToast = await evl(TOAST_CONTRAST);
+  check('浅色 toast 成功与失败两种底上的字都过 4.5', lightToast.every(r => r >= 4.5), JSON.stringify(lightToast));
+  const lightTags = await evl(TAG_CONTRAST);
+  check('浅色选项全部 18 种字色在页面底与悬停底上都过 4.5', lightTags.length === 36 && lightTags.every(r => r >= 4.5), JSON.stringify(lightTags));
   const lightCustom = await evl(CUSTOM_HEAD);
   check('浅色自定义列名是水色且在三种底上都过 4.5', lightCustom.aqua && lightCustom.ratios.every(r => r >= 4.5),
     JSON.stringify(lightCustom));
 
   /* 样式契约：深浅色下的原生控件、减弱动态、折叠区的键盘焦点、吸附格底色、窄屏居中、触屏命中区 */
-  check('页面声明了 color-scheme，原生控件跟着深浅色走', await evl(
-    `getComputedStyle(document.documentElement).colorScheme`) === 'light dark');
+  check('color-scheme 跟着外观走，原生控件不和页面打架', await evl(
+    `getComputedStyle(document.documentElement).colorScheme === document.documentElement.dataset.theme`) === true);
+  check('样式表里没有按系统深浅色分支的规则（深色一律写 [data-theme="dark"]，否则手动切外观时不跟）', await evl(
+    `[...document.styleSheets].every(s => [...s.cssRules].every(r =>
+      !(r instanceof CSSMediaRule && r.conditionText.includes('prefers-color-scheme'))))`) === true);
+
+  // 刊头月相就是外观开关：浅色是月牙（暗面圆压着圆盘），深色是满月（暗面圆整个滑出圆盘）。
+  // 切到与系统相同的那一档就忘掉记忆；theme-color 跟着 --bg
+  const moon = () => evl(`(() => {
+    const s = document.querySelector('.brand-moon .bm-shade'), m = new DOMMatrix(getComputedStyle(s).transform);
+    const cx = +s.getAttribute('cx') + m.e, cy = +s.getAttribute('cy') + m.f;
+    return { theme: document.documentElement.dataset.theme,
+      pressed: document.querySelector('#theme-toggle').getAttribute('aria-pressed'),
+      full: Math.hypot(cx - 256, cy - 256) > +s.getAttribute('r') + 216,
+      meta: document.querySelector('meta[name="theme-color"]').content,
+      bg: getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(),
+      stored: localStorage.getItem('kalends.theme') };
+  })()`);
+  const flip = async () => {
+    await evl(`document.querySelector('#theme-toggle').click()`);
+    await waitFor(`(() => { const s = document.querySelector('.brand-moon .bm-shade');
+      return s.getAnimations().every(a => a.playState === 'finished'); })()`);
+    return moon();
+  };
+  let mo = await moon();
+  check('浅色：刊头是月牙，开关未按下，theme-color 是 --bg',
+    mo.theme === 'light' && mo.pressed === 'false' && !mo.full && mo.meta === mo.bg && mo.stored === null, JSON.stringify(mo));
+  mo = await flip();
+  check('点月相切到深色：满月、按下、记成 dark，theme-color 跟着换',
+    mo.theme === 'dark' && mo.pressed === 'true' && mo.full && mo.meta === mo.bg && mo.bg === '#0f0f0f' && mo.stored === 'dark',
+    JSON.stringify(mo));
+  mo = await flip();
+  check('再点回浅色＝与系统一致，忘掉记忆回到跟随系统', mo.theme === 'light' && !mo.full && mo.stored === null, JSON.stringify(mo));
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
+  await waitFor(`document.documentElement.dataset.theme === 'dark'`);
+  mo = await flip();
+  check('系统是深色时点成浅色，记成 light', mo.theme === 'light' && mo.stored === 'light', JSON.stringify(mo));
+  // 计数器挂在页面自己的监听之后：它数到了，applyTheme 就已经跑过这一轮
+  await evl(`window.mqSeen = 0; matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => window.mqSeen++)`);
+  await send('Emulation.setEmulatedMedia', { features: [] });
+  await waitFor(`window.mqSeen === 1`);
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
+  const seen = await waitFor(`window.mqSeen === 2`);
+  check('记过外观就不随系统变', seen && (await moon()).theme === 'light');
+  mo = await flip();
+  check('系统是深色时点回深色，忘掉记忆', mo.theme === 'dark' && mo.full && mo.stored === null, JSON.stringify(mo));
+  await send('Emulation.setEmulatedMedia', { features: [] });
+  await waitFor(`document.documentElement.dataset.theme === 'light'`);
+
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
-  check('减弱动态时背景光斑也停下（它们在 body 的伪元素上）', await evl(
-    `[getComputedStyle(document.body, '::before').animationName, getComputedStyle(document.body, '::after').animationName].every(n => n === 'none')`) === true);
+  check('减弱动态时刊头月相也不扫', await evl(
+    `getComputedStyle(document.querySelector('.brand-moon .bm-shade')).animationName`) === 'none');
   await send('Emulation.setEmulatedMedia', { features: [] });
 
   // 到期栏折叠后，Tab 不该走进看不见的「已续费」按钮（回车就对看不见的条目弹续费确认）
@@ -220,6 +285,7 @@ export default async function (t) {
 
   // 深色下被勾选行的吸附首格：底色必须不透明，否则横滚时后面几列透出来压在名称上
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
+  await waitFor(`document.documentElement.dataset.theme === 'dark'`);
   await evl(`switchTab('subs')`);
   await evl(`document.querySelector('#subs-body tr [data-sel]').click()`);
   const c0Bg = await evl(`getComputedStyle(document.querySelector('#subs-body tr.selrow td.c0')).backgroundColor`);
@@ -264,10 +330,13 @@ export default async function (t) {
     const touch = await evl(`(() => {
       const tr = document.querySelector('#subs-body tr');
       const box = el => { const r = el.getBoundingClientRect(); return { w: r.width, h: r.height, l: r.left, r: r.right, op: +getComputedStyle(el).opacity }; };
-      return { sel: box(tr.querySelector('[data-sel]')), grip: box(tr.querySelector('[data-grip]')), open: box(tr.querySelector('[data-open]')) };
+      const tgl = document.querySelector('#subs-body [data-tgl]'), add = document.querySelector('#view-subs .addcol');
+      return { sel: box(tr.querySelector('[data-sel]')), grip: box(tr.querySelector('[data-grip]')), open: box(tr.querySelector('[data-open]')),
+        tgl: tgl && box(tgl), add: add && box(add) };
     })()`);
-    const big = b => b.w >= 24 && b.h >= 24 && b.op > 0;
+    const big = b => !!b && b.w >= 24 && b.h >= 24 && b.op > 0;
     check('触屏上行首复选框、拖手与 ⤢ 常显且命中区 ≥ 24 px', big(touch.sel) && big(touch.grip) && big(touch.open), JSON.stringify(touch));
+    check('触屏上子行折叠钮与表头 ＋ 的命中区 ≥ 24 px', big(touch.tgl) && big(touch.add), JSON.stringify({ tgl: touch.tgl, add: touch.add }));
     check('触屏上拖手与复选框不重叠', touch.grip.r <= touch.sel.l || touch.sel.r <= touch.grip.l, JSON.stringify(touch));
 
     // 手机浏览器不为触摸派发 HTML5 拖放：长按起手、跟手换位；没按够就滑开的是滚动，不换位

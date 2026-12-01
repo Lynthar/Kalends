@@ -20,15 +20,22 @@ export default async function (t) {
   await evl(`loadAll()`);
   await sleep(500);
   check('收拾回原来的行数', await evl(`document.querySelectorAll('#subs-body tr').length`) === subsN0);
-  // 按视觉角色取那颗绿按钮（不按 id——旧版的 ＋ 库 标签也叫 #coll-add，认 id 的断言两版都过）
+  // 按视觉角色取动作区的主按钮（不按 id）：它是「新建条目」，与表尾 ＋ 新建同一个动作
   const PRIMARY = `document.querySelector('#page-renewals .tab-actions .btn.primary')`;
   check('标签行不再有「＋ 库」', await evl(
     `![...document.querySelectorAll('.tabs .tab')].some(b => b.textContent.includes('库'))`) === true);
-  check('动作区绿按钮文案是新增库', await evl(`${PRIMARY}.textContent.trim()`) === '＋ 新增库');
+  check('动作区主按钮是新建条目', await evl(`${PRIMARY}.textContent.trim()`) === '新建条目');
   await evl(`${PRIMARY}.click()`);
+  check('主按钮在当前库建一条空行并开名称编辑器', await waitFor(
+    `document.querySelectorAll('#subs-body tr').length === ${subsN0 + 1} && String(popKey).endsWith(':name')`));
+  await evl(`closePop()`);
+  await raw(`/api/items/${await evl(`Math.max(...state.subs.map(x => x.id))`)}`, 'DELETE');
+  await evl(`loadAll()`);
+  check('主按钮建的空行收拾掉了', await waitFor(`document.querySelectorAll('#subs-body tr').length === ${subsN0}`));
+  await evl(`document.querySelector('#coll-add').click()`);
   await sleep(500);
   // 两个浮层都是首次用时才注入 DOM，取不到时要判否而不是抛异常（否则后面的断言整批跑不到）
-  check('绿按钮开建库浮层而非条目表单', await evl(
+  check('「＋ 新增库」开建库浮层而非条目表单', await evl(
     `!!document.querySelector('#dlg-coll')?.open && !document.querySelector('#dlg-item')?.open`) === true);
   await evl(`document.querySelector('#dlg-coll')?.close(); document.querySelector('#dlg-item')?.close()`);
   await sleep(150);

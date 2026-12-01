@@ -13,20 +13,74 @@ export default async function (t) {
   check(`窗口内 ${expShown} 项`, await evl(`document.querySelectorAll('#up-list li').length`) === expShown);
   check('更远期提示', (await evl(`document.querySelector('#up-more').textContent`)).includes(`还有 ${expHidden} 项`));
   check('主宽度 1400', await evl(`getComputedStyle(document.querySelector('main')).maxWidth`) === '1400px');
+
+  /* 1b. 概览大数字与三十天横轴：横轴只放 30 天内（含逾期）的项，同一泳道里的标签互不遮挡 */
+  const in30 = ov.upcoming.filter(u => u.days_left <= 30);
+  check('横轴放的是 30 天内与逾期的项', await evl(`document.querySelectorAll('#up-timeline .tl-it').length`) === in30.length);
+  check('概览：30 天内到期数', await evl(`+document.querySelector('#ov-soon').textContent`) === in30.filter(u => u.days_left >= 0).length);
+  const overN = in30.filter(u => u.days_left < 0).length;
+  check('概览：逾期数，有逾期才标警示色', await evl(`+document.querySelector('#ov-over').textContent`) === overN
+    && await evl(`document.querySelector('#ov-over').classList.contains('hot')`) === overN > 0);
+  const clash = await evl(`(() => {
+    const labs = [...document.querySelectorAll('#up-timeline .tl-lab')].map(l => l.getBoundingClientRect());
+    return labs.flatMap((a, i) => labs.slice(i + 1).filter(b => Math.abs(a.top - b.top) < 4 && a.left < b.right && b.left < a.right)).length;
+  })()`);
+  check('横轴同一泳道里的标签互不遮挡', clash === 0, clash);
+  // 月相：亮面＝本期还剩多少。刚续过是满月、到期日暗面涂满、逾期涂成警示色
+  const moons = await evl(`(() => {
+    const row = (left, total) => ({ days_left: left, due: '2026-03-31', last_renewed: new Date(Date.UTC(2026, 2, 31 - total)).toISOString().slice(0, 10) });
+    return { fresh: moonSvg(1), due: moonSvg(0), part: leftBar(row(6, 30)), over: leftBar(row(-2, 30)), early: leftBar(row(40, 30)) };
+  })()`);
+  check('刚续过是满月（没有暗面），到期日暗面涂满', !moons.fresh.includes('<path') && moons.due.includes('<path'), JSON.stringify(moons));
+  check('剩余天数一格画月相并写「剩几天 / 本期几天」', moons.part.includes('class="moon"') && moons.part.includes('本期还剩 20%') && moons.part.includes('</svg>6 / 30</span>'),
+    moons.part);
+  check('超期的月相用警示色', moons.over.includes('moon over') && moons.over.includes('已超期 2 天'), moons.over);
+  check('本期还没开始的照样写「剩 / 本期」并画满月', moons.early.includes('</svg>40 / 30</span>')
+    && moons.early.includes('本期还剩 100%') && !moons.early.includes('<path'), moons.early);
+  // 亮面比暗面亮，深浅两套都一样：原来借正文色涂暗面，深色下涂白的暗面反倒像亮着的月亮
+  const moonLight = () => evl(`(() => {
+    const d = document.createElement('div'); d.insertAdjacentHTML('beforeend', moonSvg(0.5)); document.body.append(d);
+    const fill = s => { const el = d.querySelector(s); return el ? getComputedStyle(el).fill : ''; };
+    const lum = c => { const m = c.match(/[\\d.]+/g); if (!m) return -1;
+      const [r, g, b] = m.slice(0, 3).map(v => (v /= 255, v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+    const out = { lit: fill('.m-lit'), shade: fill('.m-sh') }; d.remove();
+    return { ...out, ok: lum(out.lit) > lum(out.shade) && lum(out.shade) >= 0 };
+  })()`);
+  const lightMoon = await moonLight();
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
+  await waitFor(`document.documentElement.dataset.theme === 'dark'`);
+  const darkMoon = await moonLight();
+  await send('Emulation.setEmulatedMedia', { features: [] });
+  await waitFor(`document.documentElement.dataset.theme === 'light'`);
+  check('月相的亮面比暗面亮，深浅两套读法一致', lightMoon.ok && darkMoon.ok, JSON.stringify({ lightMoon, darkMoon }));
+  // 窄屏放不下名字：横轴退成只放图标
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  check('窄屏横轴只放图标', await waitFor(`document.querySelector('#up-timeline').classList.contains('compact')
+    && !document.querySelector('#up-timeline .tl-nm') && document.querySelectorAll('#up-timeline .tl-it .slogo').length === ${in30.length}`));
+  await send('Emulation.setDeviceMetricsOverride', { width: 1600, height: 1000, deviceScaleFactor: 2, mobile: false });
+  await waitFor(`!document.querySelector('#up-timeline').classList.contains('compact')`);
   await shot('01-desktop-default');
 
 
-  /* 2. 折叠 */
+  /* 2. 折叠：整个标题就是按钮；左栏的窗口档位与图例说的是收起来的内容，一并收起才真省高度 */
+  const panelH = () => evl(`Math.round(document.querySelector('#up-panel').getBoundingClientRect().height)`);
+  const sideShown = () => evl(`!document.querySelector('#up-panel .sec-ctl').hidden && !document.querySelector('#up-legend').hidden`);
+  const openH = await panelH();
   await evl(`document.querySelector('#up-toggle').click()`);
   await sleep(700);
   check('折叠 class', await evl(`document.querySelector('#up-panel').classList.contains('folded')`) === true);
+  check('折叠时左栏的窗口档位与图例一并收起', await sideShown() === false);
+  const foldH = await panelH();
+  check('折叠后到期栏只剩标题与摘要的高度', foldH < 160, `${openH} → ${foldH}`);
   const sumTxt = await evl(`document.querySelector('#up-summary').textContent`);
   check('折叠摘要', sumTxt.includes('Netflix'), sumTxt);
   check('摘要紧急色', await evl(`document.querySelector('#up-summary').classList.contains('hot')`) === true);
   await shot('02-folded');
-  await evl(`document.querySelector('#up-title').click()`);
+  await evl(`document.querySelector('#up-title button').click()`);
   await sleep(500);
   check('标题点击展开', await evl(`document.querySelector('#up-panel').classList.contains('folded')`) === false);
+  check('展开后左栏回来', await sideShown() === true);
 
 
   /* 3. 窗口调整写服务端 */

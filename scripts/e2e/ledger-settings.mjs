@@ -45,6 +45,7 @@ export default async function (t) {
   })()`) === true, await evl(`document.activeElement?.outerHTML.slice(0, 100)`));
   await shot('12a-renew-dialog');
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
+  await waitFor(`document.documentElement.dataset.theme === 'dark'`);
   await sleep(300);
   await shot('12b-renew-dialog-dark');
   await send('Emulation.setEmulatedMedia', { features: [] });
