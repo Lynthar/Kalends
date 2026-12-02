@@ -2,6 +2,16 @@
 
 Release notes are taken from this file verbatim — each `## vX.Y.Z` section becomes that release's body.
 
+## v0.6.0
+
+**New look**: a plain black-and-white layout. The top of the page shows how many items are due within 30 days, how many are overdue and what you spend each month, and upcoming renewals sit on a 30-day timeline. A moon shows how much of the current period is left: full right after you renew, a thin crescent near the due date. The days-left column reads "13 / 30". Every item has an icon, or its first letter when there is no logo. Statuses and cycles are colour-coded. Option values are coloured text; values you never gave a colour now stay plain, and there are 18 colours to pick from.
+
+**Light and dark**: click the moon at the top left to switch. Each device remembers its choice; switching back to match the system follows the system again.
+
+**Security**: updated email and database libraries fix several security issues.
+
+**Upgrading**: no data changes. If Kalends is on your home screen, add it again to pick up the new splash colour.
+
 ## v0.5.0
 
 **Fixed**: SIM cards added in the preset SIM library can be renewed again. That library never had a cycle column, so a new card's cycle stayed empty and renewing it could not move its date; the cycle (with price and link) is there now, and cards that only had a day count become a custom cycle. Auto-renew keeps a 29th–31st billing day in libraries that count from the payment day instead of settling on the 28th. A proxy address with an unsupported scheme (`socks://`, a typo) is refused instead of silently connecting directly. Smaller fixes cover a digest time just before midnight, half-typed dates and fast keyboard row moves.
