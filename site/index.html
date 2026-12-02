@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#f3faf7" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0b1715" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0f0f0f" media="(prefers-color-scheme: dark)">
 <title>Kalends — self-hosted renewal tracker</title>
 <meta name="description" content="Self-hosted renewal tracker for subscriptions, VPS boxes and policies. One Rust binary, one SQLite file, nothing phoning home.">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -17,15 +17,12 @@
 <header class="top">
   <svg class="top-moon" viewBox="0 0 512 512" aria-hidden="true">
     <defs>
-      <linearGradient id="m-grad" x1="1" y1="0" x2="0" y2="1">
-        <stop offset="0" stop-color="#22cfbc"/><stop offset="1" stop-color="#067f72"/>
-      </linearGradient>
       <mask id="m-cres">
         <circle cx="256" cy="256" r="216" fill="#fff"/>
         <circle cx="174" cy="323" r="201" fill="#000"/>
       </mask>
     </defs>
-    <circle cx="256" cy="256" r="216" fill="url(#m-grad)" mask="url(#m-cres)"/>
+    <circle class="disc" cx="256" cy="256" r="216" mask="url(#m-cres)"/>
   </svg>
   <span class="top-name">Kalends</span>
   <nav class="top-links">
@@ -50,22 +47,23 @@
     </div>
   </div>
 
-  <div class="tl" id="tl">
-    <div class="tl-head">
-      <span class="tl-title">Coming due</span>
-      <span class="tl-note">from the demo data</span>
+  <div class="up">
+    <div class="up-head">
+      <span class="up-title">Coming due</span>
+      <span class="up-note">from the demo data</span>
     </div>
-    <div id="tl-rows">
-      <div class="tl-row"><span class="tl-days near">2</span><span class="tl-unit">d</span><span class="tl-name">iCloud+</span><span class="tl-kind">订阅</span></div>
-      <div class="tl-row"><span class="tl-days near">6</span><span class="tl-unit">d</span><span class="tl-name">Netflix</span><span class="tl-kind">订阅</span></div>
-      <div class="tl-row"><span class="tl-days">13</span><span class="tl-unit">d</span><span class="tl-name">Spotify</span><span class="tl-kind">订阅</span></div>
-      <div class="tl-row"><span class="tl-days">22</span><span class="tl-unit">d</span><span class="tl-name">Hetzner · CX22</span><span class="tl-kind">VPS</span></div>
-    </div>
-    <div class="tl-foot">Dates come from the engine, not the page — <a href="demo/">open the demo</a>.</div>
+    <ol class="ledger" id="up-rows">
+      <li class="d-soon"><span class="days">2</span><span class="du">days</span><span></span><span class="tile" aria-hidden="true">I</span><span><div class="nm">iCloud+</div><div class="meta">订阅 · Monthly</div></span></li>
+      <li class="d-week"><span class="days">6</span><span class="du">days</span><span></span><span class="tile" aria-hidden="true">N</span><span><div class="nm">Netflix</div><div class="meta">订阅 · Monthly</div></span></li>
+      <li><span class="days">13</span><span class="du">days</span><span></span><span class="tile" aria-hidden="true">S</span><span><div class="nm">Spotify</div><div class="meta">订阅 · Monthly</div></span></li>
+      <li><span class="days">21</span><span class="du">days</span><span></span><span class="tile" aria-hidden="true">H</span><span><div class="nm">Hetzner · CX22</div><div class="meta">VPS · Monthly</div></span></li>
+    </ol>
+    <p class="up-foot">Dates come from the engine, not the page — <a href="demo/">open the demo</a>.</p>
   </div>
 </section>
 
 <section class="sec">
+  <div class="sec-no">01</div>
   <h2 class="sec-h">What it does</h2>
   <p class="sec-lede">Libraries with typed columns, the way a spreadsheet wishes it worked.
     The column type drives sorting, filtering, and how a cell renders.</p>
@@ -99,6 +97,7 @@
 </section>
 
 <section class="sec" id="install">
+  <div class="sec-no">02</div>
   <h2 class="sec-h">Install</h2>
   <p class="sec-lede">Prebuilt binaries are Linux only — x86-64 and aarch64 for ARM boxes and
     NAS units, both needing glibc 2.34 or newer, plus a static musl build for older x86-64
@@ -124,6 +123,7 @@ cargo run</pre>
 </section>
 
 <section class="sec" id="limits">
+  <div class="sec-no">03</div>
   <h2 class="sec-h">What it is not</h2>
   <p class="sec-lede">Worth knowing before you install it rather than after.</p>
   <ul class="limits">
@@ -152,18 +152,39 @@ cargo run</pre>
 
 <script src="demo/demo-data.js"></script>
 <script>
-/* 首屏那条时间线读演示快照，天数是引擎算的——快照没加载上就留着 HTML 里的静态几行 */
+/* 首屏的到期列表读演示快照，天数与本期起始日都是引擎算的——快照没加载上就留着 HTML 里的静态几行。
+   月相与首字母方块的画法同 assets/js/core.js 的 moonSvg / iconTile，那边改了这里跟着改 */
 (function () {
   const ov = typeof DEMO_DATA === 'object' && DEMO_DATA['/api/overview'];
   if (!ov || !ov.upcoming || !ov.upcoming.length) return;
   const names = {};
   for (const c of ov.collections || []) names[c.key] = c.name;
   const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  document.getElementById('tl-rows').innerHTML = ov.upcoming.slice(0, 6).map(u => {
+  const rowOf = u => (DEMO_DATA[`/api/collections/${u.kind}/items`] || []).find(r => r.id === u.id) || {};
+  const dayDiff = (a, b) => Math.round((Date.parse(a) - Date.parse(b)) / 864e5);
+  function moon(left, over) {
+    const e = over ? 1 : 1 - left;
+    let d = '';
+    if (e >= 0.99) d = 'M12 3A9 9 0 1 1 12 21A9 9 0 1 1 12 3Z';
+    else if (e > 0.01) d = `M12 3A9 9 0 0 1 12 21A${(9 * Math.abs(1 - 2 * e)).toFixed(2)} 9 0 0 ${e > 0.5 ? 1 : 0} 12 3Z`;
+    return `<svg class="moon${over ? ' over' : ''}" viewBox="0 0 24 24" aria-hidden="true"><circle class="m-lit" cx="12" cy="12" r="9"/>`
+      + (d ? `<path class="m-sh" d="${d}"/>` : '') + '<circle class="m-edge" cx="12" cy="12" r="9"/></svg>';
+  }
+  function moonFor(u) {
+    if (u.days_left < 0) return moon(0, true);
+    const start = rowOf(u).last_renewed;
+    const total = start && u.due ? dayDiff(u.due, start) : 0;
+    return total > 0 ? moon(Math.min(1, Math.max(0, u.days_left) / total), false) : '';
+  }
+  const urgency = d => (d <= 3 ? 'd-soon' : d <= 7 ? 'd-week' : '');
+  const unit = d => (d < 0 ? 'days ago' : d === 0 ? 'today' : d === 1 ? 'day' : 'days');
+  document.getElementById('up-rows').innerHTML = ov.upcoming.slice(0, 6).map(u => {
     const d = u.days_left;
-    return `<div class="tl-row"><span class="tl-days${d <= 7 ? ' near' : ''}">${d}</span>`
-      + `<span class="tl-unit">d</span><span class="tl-name">${esc(u.name)}</span>`
-      + `<span class="tl-kind">${esc(names[u.kind] || u.kind)}</span></div>`;
+    const ch = (String(u.name || '').match(/[\p{L}\p{N}]/u) || ['·'])[0].toUpperCase();
+    const meta = [names[u.kind] || u.kind, u.cycle].filter(Boolean).join(' · ');
+    return `<li class="${urgency(d)}"><span class="days">${Math.abs(d)}</span><span class="du">${unit(d)}</span>`
+      + `<span>${moonFor(u)}</span><span class="tile" aria-hidden="true">${esc(ch)}</span>`
+      + `<span><div class="nm">${esc(u.name)}</div><div class="meta">${esc(meta)}</div></span></li>`;
   }).join('');
 })();
 </script>
