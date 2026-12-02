@@ -150,7 +150,7 @@ function openOptionsPop(tab, k, anchor) {
     const row = document.createElement('div');
     row.className = 'opt-row';
     row.draggable = true; // 手动拖动排序；↑↓ 是同功能替代（触屏要长按才拖得动）
-    row.innerHTML = `<button type="button" class="cdot${o.c == null ? '' : ` t${o.c}`}" data-color title="字的颜色"></button>
+    row.innerHTML = `<button type="button" class="cdot${toneOf(o.c) == null ? '' : ` t${toneOf(o.c)}`}" data-color title="字的颜色"></button>
       <span class="fp-v">${tagFor(tab, k, x)}</span>
       <button type="button" class="btn link" data-up title="上移">↑</button>
       <button type="button" class="btn link" data-dn title="下移">↓</button>

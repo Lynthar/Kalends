@@ -287,6 +287,13 @@ export default async function (t) {
   const told = await waitFor(`document.querySelector('#toast')?.textContent.includes('PIN 不对')`, 8000);
   check('PIN 答错时也只问一次，并说是 PIN 不对', told && dialogs.seen.filter(x => x === 'prompt').length === 1,
     JSON.stringify([dialogs.seen, await evl(`document.querySelector('#toast')?.textContent`)]));
+  // PIN 写进 cookie 前要转义：值里的 ; 会截断 cookie、把后半截当成属性
+  await send('Network.clearBrowserCookies');
+  dialogs.promptText = 'a;b=c';
+  await send('Page.reload');
+  await waitFor(`document.querySelector('#toast')?.textContent.includes('PIN 不对')`, 8000);
+  const pinCookie = await evl(`document.cookie`);
+  check('PIN 写进 cookie 前转义', pinCookie.includes('kalends_pin=a%3Bb%3Dc'), pinCookie);
   dialogs.seen.length = 0;
   dialogs.promptText = '2468';
   await send('Page.reload');

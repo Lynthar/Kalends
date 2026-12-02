@@ -94,6 +94,23 @@ export default async function (t) {
   /* 4. 续费：在途时按钮立刻变成「记账中…」、再点被拒；记成了但随后刷新失败时，提示说清已经记账，
      台账只多一笔——报成「失败」的话用户会重试，多记一笔、多推一期。 */
   const ledgerOf = async id => (await (await fetch(APP + 'api/ledger')).json()).filter(l => l.item_id === id).length;
+  // 开框前要先读一次台账：这段往返里再点「已续费」被拒，不另开一轮（另开的那轮会把先开的答成取消）
+  const ledA = await ledgerOf(A.id);
+  await evl(`(() => {
+    document.querySelector('#toast').textContent = '';
+    window.__hold = p => p === '/api/ledger';
+    doRenew('subs:${A.id}');
+    return true;
+  })()`);
+  check('开框前读台账的响应被扣住', await held());
+  await evl(`doRenew('subs:${A.id}'); true`);
+  check('开框前再点续费被拒', (await toastText()).includes('还在处理'), await toastText());
+  await release();
+  check('放行后框照常开出来', await waitFor(`!!document.querySelector('#dlg-renew')?.open`));
+  await evl(`document.querySelector('#dlg-renew [data-close]').click()`);
+  await waitFor(`!document.querySelector('#dlg-renew').open`);
+  await settle();
+  check('取消之后一笔都没记', await ledgerOf(A.id) === ledA, `${ledA} → ${await ledgerOf(A.id)}`);
   const led0 = await ledgerOf(A.id);
   const due0 = (await row('subs', A.id)).next_renewal;
   await evl(`(() => {

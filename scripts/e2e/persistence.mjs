@@ -63,6 +63,22 @@ export default async function (t) {
   check('坏形状的视图偏好不让任何一张表白屏', counts.every(n => n > 0), JSON.stringify(counts));
   check('指着已不在的列的排序与类型覆写被清掉',
     await evl(`views.subs.sort === null && !('c9999' in views.subs.types)`) === true);
+  // 存值里不认识的筛选运算符清掉，而不是照套（数字列套上去整列的行都被藏掉）；离谱的列宽封顶到可视区
+  const subsRows = await rowsOf('subs');
+  await evl(`(() => {
+    const v = JSON.parse(localStorage.getItem('kalends.views.v1'));
+    v.subs.filters = { price: { op: 'bogus', q: '1' } };
+    v.subs.widths = { name: 1e7 };
+    localStorage.setItem('kalends.views.v1', JSON.stringify(v));
+  })()`);
+  await reload();
+  check('不认识的筛选运算符被清掉，行没被悄悄藏掉', await evl(`!views.subs.filters.price`) === true
+    && await rowsOf('subs') === subsRows, `${subsRows} → ${await rowsOf('subs')}`);
+  const wide = await evl(`(() => {
+    const th = document.querySelector('#view-subs thead th[data-k="name"]');
+    return { th: Math.round(th.getBoundingClientRect().width), wrap: th.closest('.tablewrap').clientWidth };
+  })()`);
+  check('离谱的存宽封顶到可视区', wide.th <= wide.wrap, JSON.stringify(wide));
 
   // 浏览器禁了站点存储时连读 localStorage 都抛 SecurityError：页面照常渲染，只是偏好不保留
   const n0 = consoleMsgs.length;

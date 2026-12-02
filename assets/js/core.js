@@ -48,13 +48,17 @@ function saveViews() {
   catch (e) { console.warn('视图偏好存不进 localStorage，本机设置不会保留：', e); }
 }
 
-const CYCLE_LABEL = {
-  weekly: 'Weekly', monthly: 'Monthly', quarterly: 'Quarterly', semiannual: 'Semiannual',
-  annual: 'Annual', biennial: 'Biennial', triennial: 'Triennial', lifetime: 'Lifetime', days: 'Custom',
-};
-// 周期下拉的档位与次序（就地编辑器与详情表单共用，'' = 不设周期）。
-// 选项的 value 恒为存储键（monthly），显示的才是 CYCLE_LABEL 的文案（Monthly）。
-const CYCLE_ORDER = ['', 'monthly', 'annual', 'biennial', 'triennial', 'quarterly', 'semiannual', 'weekly', 'days', 'lifetime'];
+// 周期档位的唯一一张表：存储键、显示文案、按长短排序用的天数，次序就是下拉里的次序。
+// 自定义天数按条目自己的天数排（天数留空），买断排最后。加档位只改这里，后端 engine 的周期另有一份
+const CYCLES = [
+  ['monthly', 'Monthly', 30], ['annual', 'Annual', 365], ['biennial', 'Biennial', 730], ['triennial', 'Triennial', 1095],
+  ['quarterly', 'Quarterly', 91], ['semiannual', 'Semiannual', 182], ['weekly', 'Weekly', 7],
+  ['days', 'Custom', null], ['lifetime', 'Lifetime', 1e9],
+];
+const CYCLE_LABEL = Object.fromEntries(CYCLES.map(([k, label]) => [k, label]));
+// 下拉的档位（就地编辑器与详情表单共用，'' = 不设周期）：value 恒为存储键，显示的才是文案
+const CYCLE_ORDER = ['', ...CYCLES.map(([k]) => k)];
+const CYCLE_RANK = Object.fromEntries(CYCLES.filter(([, , days]) => days != null).map(([k, , days]) => [k, days]));
 
 // 模态对话框在 top layer、框外一律 inert：toast 留在 body 就被压在下面，读屏也听不见。
 // 所以有框开着时住进框里，框关上时回 body——不回的话「先 toast 再关框」的成功提示跟着框一起藏掉
@@ -91,7 +95,8 @@ async function api(path, opts = {}, mayAskPin = true) {
       pinWave++;
       const pin = prompt('此 Kalends 设置了访问 PIN，请输入：');
       pinGiven = pin != null && pin !== '';
-      if (pinGiven) document.cookie = `kalends_pin=${pin};path=/;max-age=31536000;SameSite=Lax`;
+      // 要转义：值里的 ; 会截断 cookie、把后半截当成属性（服务端只认字母数字，转义对合法 PIN 不起作用）
+      if (pinGiven) document.cookie = `kalends_pin=${encodeURIComponent(pin)};path=/;max-age=31536000;SameSite=Lax`;
     }
     if (pinGiven) return api(path, opts, false);
   }
@@ -724,17 +729,23 @@ function askRenewDate(title, verb, paidDays) {
   return new Promise(done => { renewAnswer = done; });
 }
 
+// 续费框开出来之前要先读一次台账：这段往返里再点「已续费」（同一条或别的条）就别再开一轮——
+// 后开的那轮会把先开的答成取消，两轮抢同一个框。只管这段往返：框一开页面就 inert，关框的 close 又排队晚到
+let renewOpening = false;
 async function doRenew(key, btn) {
   const [kind, id] = key.split(':');
   // 表格里的行未必落在到期窗口内，所以先从本库找，找不到再回退到到期时间线
   const it = (state[kind] || []).find(x => x.id === +id)
     || (state.overview?.upcoming || []).find(u => u.kind === kind && u.id === +id);
   const verb = it?.verb || collOf(kind)?.verb || '续费';
-  if (busyWrite(`item:${id}`)) return void toast('上一次还在处理，稍等', true);
+  if (busyWrite(`item:${id}`) || renewOpening) return void toast('上一次还在处理，稍等', true);
+  renewOpening = true;
   let paidDays = [];
   try {
     paidDays = (await api('/api/ledger')).filter(r => r.kind === kind && r.item_id === +id).map(r => r.renewed_at);
-  } catch { /* 读不出台账只是少提醒这一句，照常确认 */ }
+  } catch { /* 读不出台账只是少提醒这一句，照常确认 */ } finally {
+    renewOpening = false;
+  }
   const paidOn = await askRenewDate(`记一笔「${it?.name || ''}」的${verb}`, verb, paidDays);
   if (paidOn === null) return;
   // 慢链路上一个往返内毫无动静，用户就会再点一次、再确认一次——多记一笔、多推一期
@@ -758,12 +769,14 @@ function renderTotals() {
   // 后端恒按原币分币种给（engine::totals），折算在这里做
   const ts = totalsShown(state.overview.totals);
   el.innerHTML = ts.length ? '' : '<span class="note">暂无在订支出</span>';
+  // 算不出的金额照样占一行、写成 —：整块报错不显示，或悄悄少一个币种，都比明说更糟
+  const fixed = n => (Number.isFinite(n) ? n.toFixed(2) : null);
   for (const t of ts) {
     const div = document.createElement('div');
     div.className = 'cur';
-    const [int, dec] = t.monthly.toFixed(2).split('.');
-    div.innerHTML = `<span class="m">${int}<small>.${dec}</small></span>
-      <span class="lbl"><span class="code">${esc(t.currency)}</span> 每月 <span class="y">· 年 ≈ ${t.annual.toFixed(2)}</span></span>`;
+    const [int, dec] = fixed(t.monthly)?.split('.') ?? ['—', ''];
+    div.innerHTML = `<span class="m">${int}${dec ? `<small>.${dec}</small>` : ''}</span>
+      <span class="lbl"><span class="code">${esc(t.currency)}</span> 每月 <span class="y">· 年 ≈ ${fixed(t.annual) ?? '—'}</span></span>`;
     el.appendChild(div);
   }
   $('#totals-hint').textContent = fxDisplay() ? `仅在订项，折算成 ${fxDisplay()}` : '仅在订项，分币种';

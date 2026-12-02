@@ -54,6 +54,18 @@ export default async function (t) {
   await send('Emulation.setEmulatedMedia', { features: [] });
   await waitFor(`document.documentElement.dataset.theme === 'light'`);
   check('月相的亮面比暗面亮，深浅两套读法一致', lightMoon.ok && darkMoon.ok, JSON.stringify({ lightMoon, darkMoon }));
+  // 算不出的金额照样占一行、写成 —：原来 toFixed 一抛，首页支出这块整个不显示
+  const oddTotals = await evl(`(() => {
+    const keep = state.overview.totals;
+    state.overview.totals = [{ currency: 'CNY', monthly: null, annual: null }, ...keep];
+    let out;
+    try { renderTotals(); out = document.querySelector('#totals').textContent.replace(/\\s+/g, ' '); }
+    catch (e) { out = 'threw: ' + e.message; }
+    state.overview.totals = keep;
+    renderTotals();
+    return out;
+  })()`);
+  check('算不出的月支出写成 —，整块照常显示', oddTotals.includes('— CNY') && !oddTotals.startsWith('threw'), oddTotals);
   // 窄屏放不下名字：横轴退成只放图标
   await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
   check('窄屏横轴只放图标', await waitFor(`document.querySelector('#up-timeline').classList.contains('compact')

@@ -62,6 +62,20 @@ export default async function (t) {
     const t = document.querySelector('#subs-body tr td[data-k="${ckey}"] .tag.t17');
     return !!t && getComputedStyle(t).color !== getComputedStyle(document.body).color;
   })()`));
+  // 色号要拼进 class：不是色板里的整数（坏数据、回滚后多出来的号）一律当没选色，别把别的东西拼进页面
+  const badTone = await evl(`(() => {
+    const f = fieldOf('subs', '${ckey}'), keep = f.options;
+    f.options = keep.map(o => o.v === '官网' ? { v: o.v, c: '1 x" data-x="1' } : o);
+    const tag = tagFor('subs', '${ckey}', '官网');
+    openOptionsPop('subs', '${ckey}', document.querySelector('#view-subs th[data-k="${ckey}"]'));
+    const dot = [...document.querySelectorAll('.optpop .opt-row')].find(r => r.textContent.includes('官网'))?.querySelector('.cdot');
+    const out = { tag, dot: dot?.className, injected: !!document.querySelector('.optpop [data-x]') };
+    closePop();
+    f.options = keep;
+    return out;
+  })()`);
+  check('不在色板里的色号当没选色', badTone.tag === '<span class="tag">官网</span>' && badTone.dot === 'cdot'
+    && !badTone.injected, JSON.stringify(badTone));
   await evl(`document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))`);
   await sleep(150);
   check('自定义列可筛选', await menuClick(`#view-subs th[data-k="${ckey}"]`, '筛选'));

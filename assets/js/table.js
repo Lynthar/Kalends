@@ -5,8 +5,7 @@
 /* ── 表格视图：列排序 / 列筛选 / 表内搜索 ── */
 const BLANK = '（空）';
 const cmpZh = (a, b) => String(a).localeCompare(String(b), 'zh');
-const CYCLE_RANK = { weekly: 7, monthly: 30, quarterly: 91, semiannual: 182, annual: 365, biennial: 730, triennial: 1095, lifetime: 1e9 };
-// 周期列按周期长短排序：文案的字母序（Annual < Custom < Monthly）对读者没有意义
+// 周期列按周期长短排序（天数在 core.js 的 CYCLES）：文案的字母序（Annual < Custom < Monthly）对读者没有意义
 const cycleRank = it => it.cycle === 'days' ? (it.cycle_days ?? null) : (CYCLE_RANK[it.cycle] ?? null);
 const dayDiff = (a, b) => Math.round((a - b) / 864e5);
 // 不认识的存储键原样显示，别吞成空白（与后端 `engine::cycle_label` 同一写法）
@@ -15,6 +14,8 @@ const cycleText = it => it.cycle === 'days' ? `Every ${it.cycle_days ?? '?'} day
 // 选项的字色，次序即存储的色号（options[].c），只许往后追加：与后端 fields::OPTION_COLORS 同长，
 // 色号一旦存进库就不能改意思
 const CDOT_NAMES = ['灰', '青', '蓝', '紫', '粉', '红', '橙', '黄', '绿', '棕', '绯红', '豆沙', '橄榄', '苔绿', '石青', '雾蓝', '靛', '藕荷'];
+// 色号要拼进 class：只认色板里有的整数，别的（坏数据、回滚后多出来的号）一律当没选色
+const toneOf = c => (Number.isInteger(c) && c >= 0 && c < CDOT_NAMES.length ? c : null);
 const splitVals = s => String(s).split(/[,，、/]+/).map(x => x.trim()).filter(Boolean);
 
 // 状态词的定色（Notion status 式），未列出的词走默认灰
@@ -52,11 +53,14 @@ function colFvals(tab, k, r) {
   return colType(tab, k) === 'multi' && col.t !== 'multi' ? vals.flatMap(splitVals) : vals;
 }
 
-// 筛选值形态必须匹配列的有效类型（列表型=数组 / 操作符型={op,q}），换类型或旧版残留时清掉
+// 筛选值形态必须匹配列的有效类型（列表型=数组 / 操作符型={op,q} 且 op 在该类型的菜单里），换类型或旧版残留时清掉。
+// 不认识的 op 留着的话，数字与日期列一律判「不符合」，整列的行都被悄悄藏掉
 function filterShapeOk(tab, k, f) {
   if (!COLS[tab][k]) return false;
-  const listy = LIST_TYPES.includes(colType(tab, k));
-  return Array.isArray(f) ? listy : (!listy && f && typeof f.op === 'string');
+  const t = colType(tab, k);
+  const listy = LIST_TYPES.includes(t);
+  if (Array.isArray(f)) return listy;
+  return !listy && !!f && OP_MENU[opKind(t)].some(([op]) => op === f.op);
 }
 
 function sanitizeFilters(tab) {
@@ -119,7 +123,7 @@ function cycleTone(tab, k, s) {
 }
 function tagFor(tab, k, v) {
   const s = String(v);
-  const c = storedOpts(tab, k).find(o => o.v === s)?.c ?? cycleTone(tab, k, s);
+  const c = toneOf(storedOpts(tab, k).find(o => o.v === s)?.c) ?? cycleTone(tab, k, s);
   return `<span class="tag${c == null ? '' : ` t${c}`}">${esc(s)}</span>`;
 }
 const tagsFor = (tab, k, arr) => (arr || []).map(v => tagFor(tab, k, v)).join('');
@@ -364,6 +368,8 @@ function applyWidths(tab) {
   table.classList.add('fixed');
   const hid = v.hiddenCols || [];
   const ths = [...thead.querySelectorAll('th')].filter(t => !hid.includes(t.dataset.k));
+  const capW = table.closest('.tablewrap').clientWidth;
+  const placed = new Map(); // 每列实际定下的宽（过了地板与封顶），残差按它算
   let sum = 0;
   for (const th of ths) {
     let px = w[th.dataset.k];
@@ -374,16 +380,19 @@ function applyWidths(tab) {
       w[th.dataset.k] = px;
     }
     px = Math.max(px, colFloor(th)); // 别的设备上存的窄宽，在这儿可能低于首列地板
+    // 存下的宽不超过可视区（拖拽本来就有这个封顶）：坏掉的存值（1e7）会把整张表撑到滚不到头，封顶不落存储
+    if (capW > 8) px = Math.min(px, capW);
     th.style.width = px + 'px';
+    placed.set(th, px);
     sum += px;
   }
   // 最右可见列（显示序）吸收残差：右缘恒贴容器右边框；残差不落存储
   const last = ths[ths.length - 1];
-  const capW = table.closest('.tablewrap').clientWidth;
   if (last && capW > 8) {
-    const lastW = Math.max(w[last.dataset.k], capW - (sum - w[last.dataset.k]));
+    const lw = placed.get(last);
+    const lastW = Math.max(lw, capW - (sum - lw));
     last.style.width = lastW + 'px';
-    sum += lastW - w[last.dataset.k];
+    sum += lastW - lw;
   }
   table.style.width = sum + 'px';
 }
