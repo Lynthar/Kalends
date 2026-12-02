@@ -45,7 +45,7 @@ pub fn run(conn: &Connection, data_dir: &Path) -> Result<Report> {
     fs::create_dir_all(&export_dir).with_context(|| format!("建不了 {}", export_dir.display()))?;
     for table in TABLES {
         let mut stmt = conn.prepare(&format!("SELECT * FROM {table}"))?;
-        let cols: Vec<String> = stmt.column_names().iter().map(ToString::to_string).collect();
+        let cols: Vec<String> = stmt.column_names().map(ToString::to_string).collect();
         let mut lines = String::new();
         let mut rows = stmt.query([])?;
         while let Some(row) = rows.next()? {

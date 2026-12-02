@@ -401,13 +401,14 @@ impl SentLog {
              GROUP BY kind, item_id, due_date, threshold_days, channel",
         )?;
         let rows = st.query_map(params![since], |r| {
+            let failures: i64 = r.get(5)?;
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, Option<i64>>(1)?,
                 r.get::<_, String>(2)?,
                 r.get::<_, Option<i64>>(3)?,
                 r.get::<_, String>(4)?,
-                r.get::<_, usize>(5)?,
+                usize::try_from(failures).map_err(|_| rusqlite::Error::IntegralValueOutOfRange(5, failures))?,
                 r.get::<_, f64>(6)?,
             ))
         })?;

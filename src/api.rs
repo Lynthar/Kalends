@@ -690,16 +690,16 @@ mod tests {
         use std::io::{Seek, SeekFrom, Write};
         let dir = tempfile::tempdir().unwrap();
         let conn = crate::db::open(dir.path()).unwrap();
-        let root: u64 = conn
+        let root: i64 = conn
             .query_row("SELECT rootpage FROM sqlite_master WHERE type='table' AND name='items'", [], |r| r.get(0))
             .unwrap();
-        let page: u64 = conn.query_row("PRAGMA page_size", [], |r| r.get(0)).unwrap();
+        let page: i64 = conn.query_row("PRAGMA page_size", [], |r| r.get(0)).unwrap();
         conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)").unwrap();
         drop(conn);
 
         let path = dir.path().join("kalends.db");
         let mut f = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
-        f.seek(SeekFrom::Start((root - 1) * page)).unwrap();
+        f.seek(SeekFrom::Start(u64::try_from((root - 1) * page).unwrap())).unwrap();
         f.write_all(&vec![0; usize::try_from(page).unwrap()]).unwrap();
         drop(f);
 
